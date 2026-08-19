@@ -50,8 +50,6 @@ MINOR_BY_FIFTHS = {
     -7: "Ab", -6: "Eb", -5: "Bb", -4: "F", -3: "C", -2: "G", -1: "D",
     0: "A", 1: "E", 2: "B", 3: "F#", 4: "C#", 5: "G#", 6: "D#", 7: "A#",
 }
-_FIFTHS_BY_MAJOR = {v: k for k, v in MAJOR_BY_FIFTHS.items()}
-_FIFTHS_BY_MINOR = {v: k for k, v in MINOR_BY_FIFTHS.items()}
 
 
 @dataclass(frozen=True)
@@ -91,20 +89,6 @@ def transposition_between(from_key: str, to_key: str) -> Transposition | None:
     return Transposition(semis, _SEMITONE_INTERVAL[abs(semis)], "up" if semis > 0 else "down")
 
 
-def parse_key_name(name: str) -> tuple[int, bool]:
-    """"F#m" -> (3, True), "Bb" -> (-2, False).  Returns (fifths, is_minor)."""
-    text = name.strip().replace("♯", "#").replace("♭", "b")
-    m = re.fullmatch(r"([A-Ga-g])([#b]?)\s*(m|min|minor)?", text)
-    if not m:
-        raise ValueError(f"cannot read key name {name!r} (expected e.g. A, Bb, F#m)")
-    root = m.group(1).upper() + m.group(2)
-    minor = bool(m.group(3))
-    table = _FIFTHS_BY_MINOR if minor else _FIFTHS_BY_MAJOR
-    if root not in table:
-        raise ValueError(f"{name!r} is not a key MuseScore can write with one accidental")
-    return table[root], minor
-
-
 def key_name(fifths: int, minor: bool = False) -> str:
     """(3, True) -> "F#m".  Enharmonically folds keys beyond 7 accidentals."""
     while fifths > 7:
@@ -112,14 +96,6 @@ def key_name(fifths: int, minor: bool = False) -> str:
     while fifths < -7:
         fifths += 12
     return MINOR_BY_FIFTHS[fifths] + "m" if minor else MAJOR_BY_FIFTHS[fifths]
-
-
-def transpose_key_name(name: str, transposition: Transposition | None) -> str:
-    """Move a written key name by a transposition, keeping major/minor."""
-    if transposition is None:
-        return name
-    fifths, minor = parse_key_name(name)
-    return key_name(fifths + transposition.fifths_delta, minor)
 
 
 def title_suffix(key: str) -> str:
