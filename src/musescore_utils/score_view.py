@@ -1,0 +1,277 @@
+"""Finding things on the score canvas by looking at the pixels.
+
+MuseScore exposes no way to ask "where is the title text?", and the answer moves
+with the zoom, the scroll position and how many texts the frame already holds.
+So the canvas is read directly.  The page is the white block on the dark canvas;
+the title frame is bounded above and below by its dashed border (a row that is
+~40% mid-grey, unlike the page edge which is solid and the staff lines which are
+black); and the frame texts are the black clusters between those two rows.
+
+This is only ever used to decide *where to double-click*.  Whether a text exists
+at all comes from the .mscx (see score_file), which cannot be misread.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+
+import numpy as np
+import pyautogui
+
+from . import layout
+from .ui import UiError
+from .win32 import Win
+
+DARK = 120  # ink
+GRAY_LO, GRAY_HI = 140, 225  # dashed frame border
+WHITE = 240  # paper
+
+
+@dataclass(frozen=True)
+class Box:
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+
+    @property
+    def center(self) -> tuple[int, int]:
+        return ((self.x0 + self.x1) // 2, (self.y0 + self.y1) // 2)
+
+
+@dataclass
+class CanvasShot:
+    origin: tuple[int, int]  # screen coords of canvas pixel (0, 0)
+    gray: np.ndarray
+    rgb: np.ndarray
+
+    def screen(self, point: tuple[int, int]) -> tuple[int, int]:
+        return (self.origin[0] + point[0], self.origin[1] + point[1])
+
+
+def region_snapshot(win: Win) -> np.ndarray:
+    """Greyscale pixels of a whole window, for change detection."""
+    img = pyautogui.screenshot(region=(win.left, win.top, win.width, win.height))
+    return np.asarray(img.convert("L")).astype(np.int16)
+
+
+def regions_differ(before: np.ndarray, after: np.ndarray, pixels: int = 50) -> bool:
+    if before.shape != after.shape:
+        return True
+    return int((np.abs(after - before) > 25).sum()) > pixels
+
+
+def canvas_region(win: Win) -> tuple[int, int, int, int]:
+    ins = layout.CANVAS_INSETS
+    left = win.left + ins["left"]
+    top = win.top + ins["top"]
+    right = win.rect[2] - ins["right"]
+    bottom = win.rect[3] - ins["bottom"]
+    return (left, top, max(right - left, 1), max(bottom - top, 1))
+
+
+def grab(win: Win) -> CanvasShot:
+    x, y, w, h = canvas_region(win)
+    img = pyautogui.screenshot(region=(x, y, w, h)).convert("RGB")
+    rgb = np.asarray(img).astype(np.int16)
+    gray = rgb.mean(axis=2)
+    return CanvasShot(origin=(x, y), gray=gray, rgb=rgb)
+
+
+def _runs(mask: np.ndarray, max_gap: int = 0) -> list[tuple[int, int]]:
+    """Contiguous True runs, merging gaps of at most ``max_gap``."""
+    idx = np.flatnonzero(mask)
+    if idx.size == 0:
+        return []
+    out = [[int(idx[0]), int(idx[0])]]
+    for i in idx[1:]:
+        if i - out[-1][1] <= max_gap + 1:
+            out[-1][1] = int(i)
+        else:
+            out.append([int(i), int(i)])
+    return [(a, b) for a, b in out]
+
+
+def page_columns(shot: CanvasShot) -> tuple[int, int]:
+    """Horizontal span of the leftmost page (page 1 once scrolled to the start)."""
+    white = shot.gray >= WHITE
+    col = white.sum(axis=0)
+    if col.max() < 40:
+        raise UiError("no page found on the score canvas (is a score open?)")
+    wide = [r for r in _runs(col > 0.4 * col.max(), max_gap=2) if r[1] - r[0] >= 200]
+    if not wide:
+        raise UiError("could not make out a page on the score canvas")
+    return wide[0]
+
+
+def page_top_edge(shot: CanvasShot, page: tuple[int, int]) -> int | None:
+    """Row of the page's own top border: solid grey across the full width."""
+    sub = shot.gray[:, page[0] : page[1] + 1]
+    pw = sub.shape[1]
+    grayish = ((sub >= GRAY_LO) & (sub <= WHITE)).sum(axis=1)
+    dark = (sub < DARK).sum(axis=1)
+    for y in range(sub.shape[0]):
+        if grayish[y] > 0.9 * pw and dark[y] < 0.02 * pw:
+            return y
+    return None
+
+
+def frame_border_rows(shot: CanvasShot, page: tuple[int, int], start: int = 0) -> list[int]:
+    """Rows holding the dashed border of a frame (~20-80% mid-grey, no ink)."""
+    sub = shot.gray[:, page[0] : page[1] + 1]
+    pw = sub.shape[1]
+    grayish = ((sub >= GRAY_LO) & (sub <= GRAY_HI)).sum(axis=1)
+    dark = (sub < DARK).sum(axis=1)
+    hits = []
+    for y in range(start, sub.shape[0]):
+        if 0.20 * pw < grayish[y] < 0.80 * pw and dark[y] < 0.02 * pw:
+            if hits and y - hits[-1] <= 2:  # the border is a couple of px thick
+                continue
+            hits.append(y)
+    return hits
+
+
+def first_staff_row(shot: CanvasShot, page: tuple[int, int], start: int = 0) -> int | None:
+    """Row of the topmost staff line: black across most of the page."""
+    sub = shot.gray[:, page[0] : page[1] + 1]
+    pw = sub.shape[1]
+    dark = (sub < DARK).sum(axis=1)
+    # Paper shows between the staff lines; a row that is dark with no white at
+    # all is canvas above/below the page, not a staff.
+    white = (sub >= WHITE).sum(axis=1)
+    for y in range(start, sub.shape[0]):
+        if dark[y] > 0.55 * pw and white[y] > 0.05 * pw:
+            return y
+    return None
+
+
+def header_band(shot: CanvasShot, page: tuple[int, int]) -> tuple[int, int]:
+    """Rows between the title frame's dashed borders.
+
+    Falls back to "everything above the first staff line" when frames are
+    hidden (View > Show frames), which risks catching the tempo marking, so the
+    dashed border is much preferred.
+    """
+    top_edge = page_top_edge(shot, page)
+    start = (top_edge + 2) if top_edge is not None else 0
+    borders = frame_border_rows(shot, page, start=start)
+    staff = first_staff_row(shot, page, start=start)
+    if len(borders) >= 2 and (staff is None or borders[1] < staff):
+        # Composer and lyricist sit *across* the bottom border, so reach a few
+        # rows past it - the tempo marking is much further down.
+        return (max(borders[0] - 2, 0), borders[1] + 6)
+    if staff is not None:
+        return (start, max(start + 1, staff - 6))
+    raise UiError("could not find the title frame or the first staff line")
+
+
+def text_boxes(shot: CanvasShot, page: tuple[int, int], band: tuple[int, int]) -> list[Box]:
+    """Ink clusters inside the band, grouped by line and then by gap."""
+    y0, y1 = band
+    sub = shot.gray[y0 : y1 + 1, page[0] : page[1] + 1] < DARK
+    if sub.size == 0:
+        return []
+    boxes: list[Box] = []
+    # Split lines on any blank row pair: the subtitle and the composer/lyricist
+    # line are only ~2px apart and overlap horizontally, so merging rows more
+    # eagerly than that would fuse them into one unusable cluster.
+    for ry0, ry1 in _runs(sub.any(axis=1), max_gap=1):
+        rows = sub[ry0 : ry1 + 1]
+        for cx0, cx1 in _runs(rows.any(axis=0), max_gap=12):
+            block = rows[:, cx0 : cx1 + 1]
+            ys = np.flatnonzero(block.any(axis=1))
+            boxes.append(
+                Box(
+                    x0=page[0] + cx0,
+                    y0=y0 + ry0 + int(ys.min()),
+                    x1=page[0] + cx1,
+                    y1=y0 + ry0 + int(ys.max()),
+                )
+            )
+    return boxes
+
+
+def classify(boxes: list[Box], page: tuple[int, int]) -> dict[str, Box]:
+    """Sort ink clusters into title / subtitle / composer / lyricist.
+
+    Title and subtitle are centred, the composer sits against the right margin
+    and the lyricist against the left one, which is exactly how MuseScore's
+    default frame styles lay them out.
+    """
+    pl, pr = page
+    pw = pr - pl + 1
+    mid = pl + pw / 2
+    found: dict[str, Box] = {}
+    centered: list[Box] = []
+    for box in sorted(boxes, key=lambda b: (b.y0, b.x0)):
+        cx = (box.x0 + box.x1) / 2
+        if abs(cx - mid) <= 0.10 * pw:
+            centered.append(box)
+        elif box.x0 - pl <= 0.14 * pw:
+            found.setdefault("lyricist", box)
+        elif pr - box.x1 <= 0.14 * pw:
+            found.setdefault("composer", box)
+    if centered:
+        title = centered[0]
+        found["title"] = title
+        for box in centered[1:]:
+            # A real subtitle is set in a visibly smaller font; a second cluster
+            # as tall as the title is just the title wrapping onto a new line.
+            if (box.y1 - box.y0) < 0.85 * (title.y1 - title.y0):
+                found["subtitle"] = box
+                break
+    return found
+
+
+def ensure_header_visible(win: Win, scrolls: int = 6) -> CanvasShot:
+    """Scroll so the top of page 1 (and its title frame) is on screen."""
+    shot = grab(win)
+    for _ in range(scrolls):
+        try:
+            page = page_columns(shot)
+        except UiError:
+            page = None
+        if page is not None:
+            edge = page_top_edge(shot, page)
+            if edge is not None and edge < 0.45 * shot.gray.shape[0]:
+                return shot
+        cx, cy = shot.screen((shot.gray.shape[1] // 2, shot.gray.shape[0] // 2))
+        pyautogui.scroll(400, x=cx, y=cy)
+        time.sleep(0.4)
+        shot = grab(win)
+    return shot
+
+
+def find_frame_texts(win: Win) -> tuple[CanvasShot, dict[str, Box]]:
+    shot = ensure_header_visible(win)
+    page = page_columns(shot)
+    band = header_band(shot, page)
+    return shot, classify(text_boxes(shot, page, band), page)
+
+
+def empty_canvas_point(win: Win) -> tuple[int, int]:
+    """A spot inside the score view but off the paper, to give it focus."""
+    shot = grab(win)
+    try:
+        page = page_columns(shot)
+        x = max(6, page[0] - 30)
+    except UiError:
+        x = 20
+    return shot.screen((x, shot.gray.shape[0] // 2))
+
+
+def colored_note_pixels(win: Win) -> int:
+    """How many strongly coloured pixels are on the page.
+
+    The plugin's noteheads are the only saturated colour in these scores, so a
+    non-trivial count is a cheap way to confirm the plugin actually ran.
+    """
+    shot = grab(win)
+    try:
+        page = page_columns(shot)
+    except UiError:
+        return 0
+    sub = shot.rgb[:, page[0] : page[1] + 1, :]
+    span = sub.max(axis=2) - sub.min(axis=2)
+    return int((span > 40).sum())

@@ -1,0 +1,22 @@
+[project]
+name = "musescore-utils"
+version = "0.1.0"
+description = "Automation for producing colored C / Bb / Eb parts out of a single MuseScore score"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pyautogui>=0.9.54",
+    "pillow>=10.0",
+    "pyperclip>=1.9",
+    "numpy>=2.4.6",
+]
+
+[project.scripts]
+make-parts = "musescore_utils.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/musescore_utils"]
