@@ -164,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     failures: list[tuple[cli.Job, str]] = []
     consecutive = 0
     try:
+        ms.ensure_running()
         for n, job in enumerate(jobs, 1):
             started = time.monotonic()
             print(f"[{n}/{len(jobs)}] {job.source.name}")

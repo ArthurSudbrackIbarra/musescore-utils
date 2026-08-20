@@ -157,7 +157,16 @@ WINDOWS = {
     "dialog_cls": r"QWindow(Icon)?$",
     "native_dialog_cls": r"^#32770$",
     "generic_dialog_title": "MuseScore Studio",
+    # The startup splash is a plain window of the same class as a score window,
+    # titled after the executable ("MuseScore4") rather than "MuseScore Studio"
+    # or a score name.  It is up for the first few seconds of a launch.
+    "splash_title": r"^MuseScore\s*\d*$",
 }
+
+# Where MuseScore is installed.  Empty means "go and look for it" (see
+# app.musescore_exe); set it in layout.json, or in the MUSESCORE_EXE
+# environment variable, if it lives somewhere unusual.
+MUSESCORE_EXE = ""
 
 _OVERRIDE_PATH = pathlib.Path(os.path.expanduser("~")) / ".musescore-utils" / "layout.json"
 
@@ -197,6 +206,7 @@ def dump_defaults() -> str:
             "canvas_insets": copy.deepcopy(CANVAS_INSETS),
             "menus": copy.deepcopy(MENUS),
             "transpose": copy.deepcopy(TRANSPOSE),
+            "musescore_exe": MUSESCORE_EXE,
             "key_list_size": KEY_LIST_SIZE,
             "key_list_center": KEY_LIST_CENTER,
             "plugin_dialog": copy.deepcopy(PLUGIN_DIALOG),

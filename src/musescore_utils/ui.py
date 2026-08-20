@@ -10,6 +10,7 @@ Two rules keep this reliable:
 
 from __future__ import annotations
 
+import re
 import time
 
 import pyautogui
@@ -106,6 +107,9 @@ def main_windows() -> list[Win]:
         min_size=(600, 400),
     )
     wins = [w for w in wins if w.title != "Transpose"]
+    # Skip MuseScore's startup splash: same class and big enough to pass for a
+    # score window, but nothing on it can be clicked.
+    wins = [w for w in wins if not re.match(layout.WINDOWS["splash_title"], w.title.strip())]
     # MuseScore's start centre carries the same class as a score window; keep it
     # last so a real score always wins.
     return sorted(wins, key=lambda w: w.title == layout.WINDOWS["generic_dialog_title"])

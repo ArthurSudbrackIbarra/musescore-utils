@@ -481,17 +481,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"layout overrides applied: {', '.join(applied)}")
 
     ms = MuseScore(settle=args.settle)
-    try:
-        window_title = ms.window.title
-    except UiError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-
     # The open document is the source; its file is only read for its metadata.
-    source = args.file.resolve() if args.file else score_file.active_score(window_title)
-    if args.file and not source.exists():
-        print(f"error: {source} does not exist", file=sys.stderr)
-        return 2
+    # With --file there is nothing to ask MuseScore, so it is left alone (and
+    # not started) until the run itself needs it.
+    if args.file:
+        source = args.file.resolve()
+        if not source.exists():
+            print(f"error: {source} does not exist", file=sys.stderr)
+            return 2
+    else:
+        try:
+            window_title = ms.ensure_running().title
+        except (UiError, TimeoutError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if window_title.strip() == layout.WINDOWS["generic_dialog_title"]:
+            print("error: MuseScore has no score open - open the one you want the "
+                  "parts of, or use make-parts-batch, which opens files itself",
+                  file=sys.stderr)
+            return 2
+        source = score_file.active_score(window_title)
     info = read_score(source) if source else ScoreInfo(path=pathlib.Path())
     source_key = args.source_key or choose_key("Which instrument is this score written for?")
 
@@ -527,6 +536,7 @@ def main(argv: list[str] | None = None) -> int:
     clipboard = ui.read_clipboard()
     announce_start()
     try:
+        ms.ensure_running()
         ms.bind_active()
         run_job(ms, job, base_dir=args.base_dir, run_dir=run_dir)
     except (UiError, TimeoutError) as exc:

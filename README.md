@@ -118,7 +118,10 @@ This is why the lyricist is written after transposing, not before.
 
 ### Requirements
 
-- MuseScore Studio 4.6 running, with the score open, at 100 % display scaling
+- MuseScore Studio 4.6 at 100 % display scaling, with the score open — if
+  MuseScore is not running it is started and waited for (its startup splash is
+  not mistaken for the score window); set `MUSESCORE_EXE` if it is installed
+  somewhere unusual
 - the score window maximised (it is re-maximised automatically if MuseScore
   restored it to some other geometry, since every coordinate is an offset from
   the window's own corner)
@@ -188,6 +191,9 @@ The `Tom:` line is rewritten from the key read off the Transpose dialog, but
 
 `--minor` still forces minor for every score, for a folder whose scores never
 said so themselves.
+
+A batch can start from nothing: if MuseScore is not running it is launched, and
+since it comes up with no score open, the run opens its own files anyway.
 
 Old files bring up MuseScore's **"this file was last saved in MuseScore 3.x"**
 notice, in a couple of different sizes. It is clicked through automatically: the
@@ -296,6 +302,10 @@ fails with "the … menu did not open" or a click lands somewhere odd:
 uv run make-parts --windows        # what MuseScore windows exist, and their rects
 uv run make-parts --print-layout   # the measured offsets, as JSON
 ```
+
+`MUSESCORE_EXE` (environment variable, or `musescore_exe` in `layout.json`) says
+where MuseScore is installed, for starting it; without it the usual install roots
+are searched and the highest-numbered MuseScore found wins.
 
 Write the corrected numbers to `%USERPROFILE%\.musescore-utils\layout.json`
 (same shape as `--print-layout`, only the keys you change) — they are merged

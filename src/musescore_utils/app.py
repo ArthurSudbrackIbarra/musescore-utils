@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
+import subprocess
 import time
 
 from . import layout, score_view, ui, win32
@@ -14,6 +16,28 @@ from .win32 import Win
 # Buttons of the native "file already exists" prompt, in whatever language
 # Windows is running in ("&Sim" on this machine).
 YES_BUTTON = re.compile(r"^&?(sim|yes|s[íi]|ja|oui|ok)$", re.I)
+
+
+def musescore_exe() -> pathlib.Path | None:
+    """Where MuseScore is installed, so a run can start it itself.
+
+    Set MUSESCORE_EXE (environment or layout.json) to say outright; otherwise
+    the usual install roots are searched and the highest-numbered MuseScore
+    found wins, so "MuseScore 4" beats a leftover "MuseScore 3".
+    """
+    named = os.environ.get("MUSESCORE_EXE") or layout.MUSESCORE_EXE
+    if named:
+        path = pathlib.Path(os.path.expandvars(named))
+        return path if path.is_file() else None
+    roots = [
+        os.environ.get("ProgramFiles"),
+        os.environ.get("ProgramFiles(x86)"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs"),
+    ]
+    found: list[pathlib.Path] = []
+    for root in filter(None, roots):
+        found += pathlib.Path(root).glob("MuseScore*/bin/MuseScore*.exe")
+    return max(found, key=lambda path: path.parts) if found else None
 
 
 class MuseScore:
@@ -170,6 +194,38 @@ class MuseScore:
             "dismiss it by hand (its 'Don't ask again' box stops it coming back)"
         )
 
+    def ensure_running(self, timeout: float = 120.0) -> Win:
+        """Start MuseScore if it is not up, and wait for a window of it.
+
+        It comes up on its start centre with no score open, which is all the
+        batch runner needs - it opens its own files.  Whatever MuseScore chooses
+        to restore of the last session is left alone.
+        """
+        wins = ui.main_windows()
+        if wins:
+            return wins[0]
+        exe = musescore_exe()
+        if exe is None:
+            raise UiError(
+                "MuseScore is not running, and I cannot find it to start it; "
+                "set MUSESCORE_EXE to the full path of MuseScore4.exe"
+            )
+        self.log(f"  MuseScore is not running; starting {exe}")
+        subprocess.Popen([str(exe)], close_fds=True)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            wins = ui.main_windows()
+            if wins:
+                hwnd = wins[0].hwnd
+                self.pause(3.0)  # let it finish painting and restoring itself
+                for fresh in ui.main_windows():
+                    if fresh.hwnd == hwnd:
+                        self.log(f"    up as {fresh.title!r}")
+                        return fresh
+                continue  # that window went away again; keep waiting
+            time.sleep(1.0)
+        raise UiError(f"{exe.name} did not open a window within {timeout:.0f}s")
+
     # --- documents ---------------------------------------------------------
     def open_score(self, path: pathlib.Path) -> Win:
         """Open a file and work on it from now on.
@@ -235,7 +291,10 @@ class MuseScore:
         """
         win = ui.main_window()
         if win.title.strip() == layout.WINDOWS["generic_dialog_title"]:
-            raise UiError("no score is open in MuseScore")
+            raise UiError(
+                "no score is open in MuseScore - open the one you want the parts "
+                "of, or use make-parts-batch, which opens files itself"
+            )
         self._hwnd = win.hwnd
         self.log(f"  working on {win.title.lstrip('*')!r}")
         return self.ensure_maximized()
