@@ -83,6 +83,17 @@ def accent_mask(rgb: np.ndarray) -> np.ndarray:
     return (b > 110) & (b - r > 45) & (b - g > 25)
 
 
+def accent_around(point: tuple[int, int], radius: int = 12) -> int:
+    """How many accent-coloured pixels sit around a screen point.
+
+    MuseScore highlights the selected word in its accent colour, so this says
+    whether a double-click actually started editing a text.
+    """
+    size = 2 * radius + 1
+    img = pyautogui.screenshot(region=(point[0] - radius, point[1] - radius, size, size))
+    return int(accent_mask(np.asarray(img.convert("RGB")).astype(np.int16)).sum())
+
+
 def ink_around(point: tuple[int, int], radius: int = 8, threshold: int = 150) -> int:
     """How many dark pixels sit around a screen point.
 
@@ -270,6 +281,24 @@ def text_boxes(shot: CanvasShot, page: tuple[int, int], band: tuple[int, int]) -
                 )
             )
     return boxes
+
+
+def ink_point(shot: CanvasShot, box: Box) -> tuple[int, int]:
+    """A point inside a text box that is certainly on a glyph.
+
+    The middle of the bounding box is not: a frame text of more than one line -
+    the style of the piece above its key, a composer with an arranger under it -
+    has a blank gap across its middle, and double-clicking there selects nothing
+    at all, so the edit that followed would quietly go nowhere.  Aiming at the
+    densest row of ink instead lands on a letter whatever shape the text has.
+    """
+    ink = shot.gray[box.y0 : box.y1 + 1, box.x0 : box.x1 + 1] < DARK
+    rows = ink.sum(axis=1)
+    if not rows.any():
+        return box.center
+    y = int(np.argmax(rows))
+    xs = np.flatnonzero(ink[y])
+    return (box.x0 + int(xs[xs.size // 2]), box.y0 + y)
 
 
 def classify(boxes: list[Box], page: tuple[int, int]) -> dict[str, Box]:

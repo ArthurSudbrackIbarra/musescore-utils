@@ -252,11 +252,28 @@ class MuseScore:
         shot, boxes = self.frame_texts()
         if kind in boxes:
             self.log(f"  edit {kind}: {text!r}")
-            ui.double_click(shot.screen(boxes[kind].center), settle=0.7)
-            ui.paste_text(text)
-            self.escape()
+            self._edit_frame_text(kind, shot.screen(score_view.ink_point(shot, boxes[kind])), text)
         else:
             self._add_frame_text(kind, text)
+
+    def _edit_frame_text(self, kind: str, point: tuple[int, int], text: str) -> None:
+        """Double-click a text on the page and replace all of it.
+
+        MuseScore only starts editing when the click lands on the text itself,
+        and it says so by highlighting the word it selected.  Without checking
+        that, a click that missed would leave Ctrl+A selecting the whole score
+        and Ctrl+V doing nothing at all - the old text silently kept.
+        """
+        for attempt in (1, 2):
+            quiet = score_view.accent_around(point)
+            ui.double_click(point, settle=0.7)
+            if score_view.accent_around(point) - quiet > 25:
+                ui.paste_text(text)  # Ctrl+A takes every line of it, not just one
+                self.escape()
+                return
+            self.log(f"    the double-click at {point} did not start editing; retrying")
+            self.escape()
+        raise UiError(f"could not start editing the {kind} at {point}")
 
     def _add_frame_text(self, kind: str, text: str) -> None:
         self.log(f"  add {kind}: {text!r}")
