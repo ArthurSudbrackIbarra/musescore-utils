@@ -115,6 +115,10 @@ PLUGIN_DIALOG = {
     "title": "Easy Colorful Notation",
     "size": (476, 339),
     "piano_mode": (37, 136),
+    # The plugin's own status line, "Ready." until it has run and then
+    # "Done. N note(s) restyled".  Given as (x, y, w, h) inside the dialog; the
+    # pointer never goes there, so a change in it means the plugin ran.
+    "status": (20, 200, 300, 26),
     "close": (323, -36),
     "run": (411, -36),
 }

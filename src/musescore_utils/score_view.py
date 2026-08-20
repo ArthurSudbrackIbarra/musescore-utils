@@ -56,6 +56,13 @@ def region_snapshot(win: Win) -> np.ndarray:
     return np.asarray(img.convert("L")).astype(np.int16)
 
 
+def rect_snapshot(win: Win, rect: tuple[int, int, int, int]) -> np.ndarray:
+    """Greyscale pixels of one region inside a window, as (x, y, w, h)."""
+    x, y, w, h = rect
+    img = pyautogui.screenshot(region=(win.left + x, win.top + y, w, h))
+    return np.asarray(img.convert("L")).astype(np.int16)
+
+
 def regions_differ(before: np.ndarray, after: np.ndarray, pixels: int = 50) -> bool:
     if before.shape != after.shape:
         return True

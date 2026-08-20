@@ -35,10 +35,13 @@ from .music import (
 from .score_file import (
     ScoreInfo,
     find_date,
-    lines_without_key,
+    named_collective,
+    parse_key_text,
+    part_base_name,
     read_score,
     resolve_folder,
     score_name,
+    strip_name_prefixes,
 )
 from .ui import UiError
 
@@ -91,11 +94,28 @@ class Job:
     composer: str | None
     #: lyricist lines to keep above the "Tom: ..." one (the style of the piece)
     keep_lines: list[str]
+    #: write "Tom:" as a minor key - asked for, or inherited from the score
+    minor: bool
+    #: state the relative major and minor both, as the score itself did
+    dual: bool
+    #: how minor / dual / the name were decided, for the plan to show
+    notes: list[str]
     plans: list[VersionPlan]
 
     @property
     def problems(self) -> bool:
         return any(p.problems for p in self.plans)
+
+    def tom_for(self, fifths: int) -> str:
+        """The key as this score states keys: "F", "Dm", or "F/Dm"."""
+        key = key_name(fifths, minor=self.minor)
+        if self.dual:
+            key += "/" + key_name(fifths, minor=not self.minor)
+        return key
+
+    def lyricist_for(self, fifths: int) -> str:
+        """What the whole lyricist frame should say for a version in this key."""
+        return "\n".join(self.keep_lines + [TOM_PREFIX + self.tom_for(fifths)])
 
 
 # --- planning ---------------------------------------------------------------
@@ -122,21 +142,53 @@ def build_job(
     collective: bool = False,
     composer: str | None = None,
     subtitle: str | None = None,
+    minor: bool = False,
     piano_mode_all: bool = False,
     piano_mode_off: bool = False,
 ) -> Job:
+    notes: list[str] = []
     song = (song or "").strip() or strip_title_suffix(info.title)
     if not song and source is not None:
-        song = source.stem.replace("-", " ").replace("_", " ").strip()
+        song = strip_name_prefixes(source.stem).replace("-", " ").replace("_", " ").strip()
+        notes.append("song name taken from the file name")
     if not song:
         raise ValueError("could not work out the song name")
 
-    prefix = COLLECTIVE_PREFIX if collective else ""
-    name = name or score_name(song, prefix)
+    # A score that is already filed in the library keeps the name it has there,
+    # instead of a fresh one from its title: the two drift apart ("Ache o Pato!"
+    # against the folder "Ache O Pato"), and a new spelling would put the next
+    # key in a second folder beside the first.
+    filed_as = part_base_name(source.stem) if source is not None else ""
+    if name:
+        pass  # --score-name wins over everything
+    elif filed_as:
+        name = filed_as
+        if collective and not named_collective(name):
+            name = COLLECTIVE_PREFIX + name
+        notes.append(f"kept the name it is already filed under, {name!r}")
+    else:
+        prefix = ""
+        if collective:
+            prefix = COLLECTIVE_PREFIX
+        elif source is not None and named_collective(source.stem, source.parent.name):
+            prefix = COLLECTIVE_PREFIX
+            notes.append("named as a collective piece, after the score's own name")
+        name = score_name(song, prefix)
     if subtitle is None and collective:
         subtitle = collective_subtitle(info.subtitle)
     if composer is None and collective:
         composer = COLLECTIVE_COMPOSER
+
+    # The lyricist frame says how this score states its key: minor or major, one
+    # key or the relative pair, and with what above it.  None of that changes
+    # when the music is transposed, so it is read once and reused.
+    key_text = parse_key_text(info.lyricist)
+    if key_text.minor and not minor:
+        minor = True
+    if info.lyricist and (key_text.minor is not None or key_text.keep):
+        notes.append(f"lyricist {info.lyricist.replace(chr(10), ' / ')!r} read as "
+                     f"{' / '.join(key_text.keep + ['<key>']) or '<key>'}"
+                     f"{' (minor)' if minor else ''}{' (relative pair)' if key_text.dual else ''}")
 
     # One pass per key, each transposing on from where the last one left off.
     order = [source_key] + [k for k in KEYS if k != source_key]
@@ -170,12 +222,16 @@ def build_job(
         source_key=source_key,
         subtitle=subtitle,
         composer=composer,
-        keep_lines=lines_without_key(info.lyricist),
+        keep_lines=key_text.keep,
+        minor=minor,
+        dual=key_text.dual,
+        notes=notes,
         plans=plans,
     )
 
 
-def describe_job(job: Job, minor: bool, indent: str = "") -> str:
+def describe_job(job: Job, indent: str = "") -> str:
+    minor = job.minor
     lines = [
         f"Score        : {job.source if job.source else '(unsaved score)'}",
         f"  title      : {job.info.title!r} -> song name {job.song!r}",
@@ -184,13 +240,13 @@ def describe_job(job: Job, minor: bool, indent: str = "") -> str:
         f"  score name : {job.name!r}",
         f"  subtitle   : {job.subtitle!r}" if job.subtitle else "  subtitle   : left as it is",
         f"  composer   : {job.composer!r}" if job.composer else "  composer   : left as it is",
-        f"  lyricist   : {' / '.join(job.keep_lines + ['Tom: <key>'])}",
-    ]
+    ] + [f"  note       : {note}" for note in job.notes]
     for n, plan in enumerate(job.plans, 1):
         move = str(plan.transposition) if plan.transposition else "no transposition"
         lines += [
             f"  {n}. [{plan.key:>2}] {plan.title!r}",
-            f"        {move}, then Tom: {key_name(plan.predicted_fifths, minor)} (expected)"
+            f"        {move}, then {job.lyricist_for(plan.predicted_fifths).splitlines()[-1]}"
+            f" (expected)"
             f"{', piano mode' if plan.piano_mode else ''}",
             f"        -> {plan.mscz}",
         ]
@@ -201,7 +257,7 @@ def describe_job(job: Job, minor: bool, indent: str = "") -> str:
 
 
 # --- running ---------------------------------------------------------------
-def run_pass(ms: MuseScore, plan: VersionPlan, job: Job, *, first: bool, minor: bool) -> None:
+def run_pass(ms: MuseScore, plan: VersionPlan, job: Job, *, first: bool) -> None:
     ms.log(f"[{plan.key}] {plan.title}")
     ms.require_no_modal()
     ms.set_frame_text("title", plan.title)
@@ -216,7 +272,7 @@ def run_pass(ms: MuseScore, plan: VersionPlan, job: Job, *, first: bool, minor: 
         ms.transpose(plan.transposition)
     # Read the key *after* transposing: that is the key this part is written in.
     plan.fifths = ms.read_key_fifths()
-    plan.tom = key_name(plan.fifths, minor=minor)
+    plan.tom = key_name(plan.fifths, minor=job.minor)
     plan.lyricist = "\n".join(job.keep_lines + [TOM_PREFIX + plan.tom])
     ms.set_frame_text("lyricist", plan.lyricist)
     ms.run_plugin(piano_mode=plan.piano_mode)
@@ -281,12 +337,12 @@ def copy_outputs(plan: VersionPlan, base_dir: pathlib.Path,
     return out
 
 
-def run_job(ms: MuseScore, job: Job, *, minor: bool, base_dir: pathlib.Path,
+def run_job(ms: MuseScore, job: Job, *, base_dir: pathlib.Path,
             run_dir: pathlib.Path | None) -> None:
     """Run every pass of one document.  Raises if a step fails."""
     for n, plan in enumerate(job.plans):
         started = time.monotonic()
-        run_pass(ms, plan, job, first=n == 0, minor=minor)
+        run_pass(ms, plan, job, first=n == 0)
         plan.problems = verify(plan, job)
         plan.copies = copy_outputs(plan, base_dir, run_dir)
         status = "ok" if not plan.problems else "PROBLEMS"
@@ -341,7 +397,8 @@ def add_common_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--composer", help="composer text to write (implied by --collective)")
     p.add_argument("--subtitle", help="subtitle text to write (implied by --collective)")
     p.add_argument("--minor", action="store_true",
-                   help="write the Tom: text as a minor key (A -> F#m)")
+                   help="write every Tom: text as a minor key (A -> F#m); by "
+                        "default that is taken from what the score's own Tom: line said")
     p.add_argument("--base-dir", type=pathlib.Path, default=DEFAULT_BASE_DIR)
     p.add_argument("--run-dir", type=pathlib.Path,
                    help="copy everything produced here (default: a new timestamped "
@@ -443,7 +500,8 @@ def main(argv: list[str] | None = None) -> int:
             source=source, info=info, source_key=source_key, targets=args.targets,
             base_dir=args.base_dir, song=args.song, name=args.score_name,
             collective=args.collective, composer=args.composer, subtitle=args.subtitle,
-            piano_mode_all=args.piano_mode, piano_mode_off=args.no_piano_mode,
+            minor=args.minor, piano_mode_all=args.piano_mode,
+            piano_mode_off=args.no_piano_mode,
         )
     except ValueError as exc:
         print(f"error: {exc}; pass --song", file=sys.stderr)
@@ -454,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
 
     run_dir = run_dir_for(args)
     print()
-    print(describe_job(job, args.minor))
+    print(describe_job(job))
     print("\n  The score in MuseScore is edited in place and saved under each key -")
     print("  unsaved manual edits are kept and reach all versions.")
     if run_dir is not None:
@@ -470,7 +528,7 @@ def main(argv: list[str] | None = None) -> int:
     announce_start()
     try:
         ms.bind_active()
-        run_job(ms, job, minor=args.minor, base_dir=args.base_dir, run_dir=run_dir)
+        run_job(ms, job, base_dir=args.base_dir, run_dir=run_dir)
     except (UiError, TimeoutError) as exc:
         print(f"\nerror: {exc}", file=sys.stderr)
         print("The score is still open with the edits made so far; undo what you "

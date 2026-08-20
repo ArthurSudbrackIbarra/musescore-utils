@@ -35,8 +35,24 @@ FRAME_STYLES = {
 
 # A date anywhere in a text: "20/04/2026", "15-7-26", "1.5.2026".
 DATE_RE = re.compile(r"(?<![0-9])\d{1,2}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}(?![0-9])")
-# A lyricist line that only states the key, e.g. "Tom: A" or "Tom - F#m".
+# A lyricist line that states the key, e.g. "Tom: A" or "Tom - F#m".
 KEY_LINE_RE = re.compile(r"^\s*tom\s*[:\-]", re.I)
+# One key, or the relative pair they often write: "Bm", "F#", "Bm/D", "E/C#m".
+# Not case-insensitive on purpose - the note letter is always upper case, and
+# folding case would match ordinary words.
+_KEY = r"[A-G][#b]?(?:m|min|menor)?"
+KEYS_RE = re.compile(rf"({_KEY})(\s*/\s*({_KEY}))?")
+# The older convention, style and key on one line: "Samba-Choro (E)",
+# "Choro-maracatu (Em/G)_".
+KEY_IN_PARENS_RE = re.compile(rf"\(\s*({_KEY})(\s*/\s*({_KEY}))?\s*\)[\s_]*$")
+MINOR_SUFFIX_RE = re.compile(r"(?:m|min|menor)$")
+# Our own file and folder names: "(Composição Coletiva) Deu Samba", and the
+# "(Bb) " a part name starts with.
+COLLECTIVE_IN_NAME_RE = re.compile(r"\(\s*composicao\s+coletiva\s*\)")
+KEY_MARKER_RE = re.compile(r"^\s*\((?:C|Bb|Eb)\)\s*", re.I)
+NAME_PREFIX_RE = re.compile(
+    r"^\s*\((?:C|Bb|Eb)\)\s*|^\s*\(\s*composi[cç][aã]o\s+coletiva\s*\)\s*", re.I
+)
 
 
 @dataclass
@@ -179,14 +195,77 @@ def find_date(text: str) -> str:
     return found.group(0).strip() if found else ""
 
 
-def lines_without_key(text: str) -> list[str]:
-    """The lyricist's own lines, dropping any "Tom: ..." line we wrote before.
+@dataclass(frozen=True)
+class KeyText:
+    """What a score's lyricist frame says, split into what to keep and the key.
 
-    The lyricist frame usually names the style of the piece ("Choro", "Maxixe"),
-    which has to survive us appending the key underneath it.
+    Two conventions are in use in their library: a "Tom: G" line of its own
+    (newer) and the style with the key after it, "Samba-Choro (E)" (older).
+    Either way the key is ours to rewrite and everything else - the style of the
+    piece, a "Forma: AA BB A" line - has to survive.  Where they name the
+    relative pair ("Tom: Bm/D", "Bolero (E/C#m)") that shape is worth keeping
+    too, and since transposing changes neither the mode nor the shape, both are
+    read once here and applied to every version.
     """
-    return [
-        line.strip()
-        for line in (text or "").splitlines()
-        if line.strip() and not KEY_LINE_RE.match(line)
-    ]
+
+    #: lines to keep above the key, with any key statement taken out of them
+    keep: list[str]
+    #: whether the key they gave was minor (None when they gave none at all)
+    minor: bool | None
+    #: whether they gave the relative major *and* minor
+    dual: bool
+
+
+def parse_key_text(text: str) -> KeyText:
+    keep: list[str] = []
+    minor: bool | None = None
+    dual = False
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if KEY_LINE_RE.match(line):
+            keys = KEYS_RE.search(line)  # a key statement: drop the whole line
+        else:
+            keys = KEY_IN_PARENS_RE.search(line)
+            if keys is not None:
+                line = line[: keys.start()].strip()
+            if line:
+                keep.append(line)
+        if keys is not None and minor is None:
+            minor = bool(MINOR_SUFFIX_RE.search(keys.group(1)))
+            dual = bool(keys.group(2))
+    return KeyText(keep=keep, minor=minor, dual=dual)
+
+
+def named_collective(*names: str) -> bool:
+    """Is any of these names one of our "(Composição Coletiva) ..." names?
+
+    Lets a score already filed as a collective one keep that name when another
+    key is generated from it, without having to say so on the command line.
+    """
+    return any(COLLECTIVE_IN_NAME_RE.search(_norm(name)) for name in names if name)
+
+
+def part_base_name(stem: str) -> str:
+    """The library name behind a part file, or "" when it is not one of ours.
+
+    "(Bb) (Composicao Coletiva) Deu Samba" -> "(Composicao Coletiva) Deu Samba".
+    Titles drift from the names things are filed under ("Ache o Pato!" against
+    the folder "Ache O Pato"), so a score that already lives in the library keeps
+    the name it has there - deriving a new one from its title would file the next
+    key in a second folder beside the first.
+    """
+    if not KEY_MARKER_RE.match(stem):
+        return ""
+    return KEY_MARKER_RE.sub("", stem, count=1).strip()
+
+
+def strip_name_prefixes(name: str) -> str:
+    """"(Bb) (Composição Coletiva) Deu Samba" -> "Deu Samba"."""
+    out = name
+    while True:
+        stripped = NAME_PREFIX_RE.sub("", out, count=1)
+        if stripped == out:
+            return out.strip()
+        out = stripped

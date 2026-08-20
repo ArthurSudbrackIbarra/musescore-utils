@@ -102,7 +102,7 @@ located on the page and whichever is missing is created through Add ▸ Text.
 | title | `<song> (Bb - Sax Tenor)` — the song name comes from `--song`, else from the score's own title with any such suffix stripped |
 | subtitle | only touched with `--collective` / `--subtitle`. `--collective` writes `Composição Coletiva`, **keeping the date** the old subtitle had: `Composição coletiva da Oficina de Choro do dia 15/07/2026` becomes `Composição Coletiva 15/07/2026` |
 | composer | only touched with `--collective` / `--composer` (`Oficina de Choro`) |
-| lyricist | `Tom: <key>`. Anything already there that is **not** a `Tom:` line — the style of the piece, `Choro`, `Maxixe`, an arranger credit — is kept, and the key goes on a new line under it |
+| lyricist | `Tom: <key>`. Anything already there that is **not** a key statement — the style of the piece, `Choro`, `Maxixe`, a `Forma:` line — is kept, and the key goes on a new line under it. Minor keys and relative pairs carry over; see *What it takes from each score* |
 
 ### How the key is detected
 
@@ -141,24 +141,53 @@ off until it finishes**. Slam the pointer into a screen corner to abort.
 ## 3. `make-parts-batch` — a whole folder
 
 ```bash
-uv run make-parts-batch "C:\Users\hipop\Downloads\para-colorir" --source-key C
+uv run make-parts-batch "…\Partituras\Oficina de Choro\Si Bemol" --source-key Bb --targets C
 ```
 
 Every `.mscz` under the folder (recursively) is opened in MuseScore and put
-through exactly the routine above, then closed again. Two things it skips by
-itself: files already named like our own output (`(Bb) Something.mscz`) and
-anything inside the output library.
+through exactly the routine above, then closed again. Nothing is skipped for
+being named like our own output — the command above is the main way this gets
+used: point it at a folder of finished Bb parts and get the C ones out. Only
+MuseScore's own `.mscbackup` copies are ignored.
 
 - **`--source-key` is required and applies to all of them**: it says which
   instrument the scores in the folder are written for, and so how far each pass
-  has to transpose. One folder per key.
-- `--targets Bb,Eb` to produce only some keys.
+  has to transpose. One folder per key — and if some of the scores found sit
+  under another key's folder, the plan says so before anything runs.
+- `--targets C` to produce only the keys that are missing.
 - `--skip-existing` skips a score whose output files are all there already, so a
   batch that died half way can just be run again.
 - A score that fails is reported and the batch carries on (`--stop-on-error` to
   stop instead); three failures in a row abort the run, since by then it is the
   setup that is wrong and not the files.
 - `--limit 2` to try it on the first couple first.
+- `--collective` works here too, for a folder of new collective pieces. Leave it
+  off when restyling scores that are already filed: their subtitle and composer
+  are already right, and `--collective` would overwrite them — a subtitle like
+  *"Homenagem … / Composição Coletiva 21/05/2025"* would lose the homage line.
+
+### What it takes from each score
+
+A score already filed in the library keeps **the name it is filed under**, read
+off its file name (`(Bb) (Composição Coletiva) Ache O Pato` → the folder
+`(Composição Coletiva) Ache O Pato`). Titles drift from folder names — that same
+score is titled *"Ache o Pato!"* — and a name built from the title would file the
+C version in a second folder beside the first. The title *text* still follows the
+score's own title.
+
+The `Tom:` line is rewritten from the key read off the Transpose dialog, but
+*how* each score states its key is kept, because transposing changes none of it:
+
+| the score says | it becomes (C part from a Bb part in G) |
+| --- | --- |
+| `Tom: G` | `Tom: F` |
+| `Maxixe (G)` — the older style-and-key convention | `Maxixe` + `Tom: F` |
+| `Tom: Em` | `Tom: Dm` — minor, because it already was |
+| `Tom: Bm/D` / `Bolero (E/C#m)` — a relative pair | `Tom: Am/C` / `Bolero` + `Tom: D/Bm` |
+| `Forma: AA BB A CC A Coda` | kept, with the key on the line below |
+
+`--minor` still forces minor for every score, for a folder whose scores never
+said so themselves.
 
 Old files bring up MuseScore's **"this file was last saved in MuseScore 3.x"**
 notice, in a couple of different sizes. It is clicked through automatically: the
@@ -228,7 +257,7 @@ Both commands take these:
 | `--collective` | collectively composed piece: composer `Oficina de Choro`, subtitle `Composição Coletiva` (+ any date the old subtitle carried), files named `(Bb) (Composição Coletiva) Song` |
 | `--composer "..."` / `--subtitle "..."` | write these texts instead (implied by `--collective`) |
 | `--targets Bb,Eb` | only build some keys (default `C,Bb,Eb`) |
-| `--minor` | write `Tom:` as a minor key (`A` → `F#m`) |
+| `--minor` | write every `Tom:` as a minor key (`A` → `F#m`); by default that follows what the score's own key line said |
 | `--base-dir <path>` | somewhere other than `…\Partituras\Oficina de Choro` |
 | `--run-dir <path>` / `--no-run-dir` | where the copies of this run go / do not copy |
 | `--piano-mode` / `--no-piano-mode` | piano mode for *every* key / for none, instead of just the C part |

@@ -348,24 +348,26 @@ class MuseScore:
         dialog = ui.wait_dialog(layout.PLUGIN_DIALOG["title"])
         self.pause(0.5)
         self.set_checkbox(dialog, layout.PLUGIN_DIALOG["piano_mode"], piano_mode, "piano mode")
-        ui.click(ui.at(dialog, layout.PLUGIN_DIALOG["run"]), settle=1.0)
 
-        # The plugin walks the whole score, so wait for the colour to show up
-        # rather than for a fixed time.
-        deadline = time.monotonic() + 60.0
-        after = before
+        # What says the plugin ran is its own status line turning from "Ready."
+        # into "Done. N note(s) restyled".  Counting coloured pixels on the page
+        # cannot: a score that was already coloured barely changes, since
+        # transposed notes keep their old colour until the plugin recolours them.
+        status = layout.PLUGIN_DIALOG["status"]
+        idle = score_view.rect_snapshot(dialog, status)
+        ui.click(ui.at(dialog, layout.PLUGIN_DIALOG["run"]), settle=1.0)
+        deadline = time.monotonic() + 90.0
+        ran = False
         while time.monotonic() < deadline:
-            after = score_view.colored_note_pixels(win)
-            if after - before > 300:
+            if score_view.regions_differ(idle, score_view.rect_snapshot(dialog, status), pixels=8):
+                ran = True
                 break
-            time.sleep(1.0)
+            time.sleep(0.5)
+        after = score_view.colored_note_pixels(win)
         ui.click(ui.at(dialog, layout.PLUGIN_DIALOG["close"]), settle=0.5)
         ui.wait_closed(dialog, timeout=20.0)
-        if after - before <= 300:
-            raise UiError(
-                "the plugin ran but no coloured noteheads appeared "
-                f"({before} -> {after} coloured pixels)"
-            )
+        if not ran:
+            raise UiError("the plugin's Run button did nothing: its status line never changed")
         self.log(f"    coloured pixels {before} -> {after}")
 
     def set_checkbox(self, dialog: Win, offset: tuple[int, int], wanted: bool,

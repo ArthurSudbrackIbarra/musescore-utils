@@ -13,48 +13,49 @@ from __future__ import annotations
 
 import argparse
 import pathlib
-import re
 import sys
 import time
 
 from . import cli, layout, ui, win32
 from .app import MuseScore
-from .music import KEYS, key_name
+from .music import INSTRUMENTS, KEYS, key_name
 from .score_file import read_score
 from .ui import UiError
 
-#: Files this tool produced itself: "(Bb) (Composição Coletiva) Deu Samba.mscz".
-OUR_OUTPUT_RE = re.compile(r"^\((C|Bb|Eb)\)\s", re.I)
 #: Give up rather than march through a whole folder failing the same way.
 MAX_CONSECUTIVE_FAILURES = 3
 
 
-def _under(path: pathlib.Path, folder: pathlib.Path) -> bool:
-    try:
-        path.resolve().relative_to(folder.resolve())
-        return True
-    except (ValueError, OSError):
-        return False
+def find_scores(root: pathlib.Path) -> list[pathlib.Path]:
+    """Every score under ``root``, MuseScore's own backup copies aside.
+
+    Deliberately does *not* skip parts we generated ourselves: pointing this at
+    a folder of finished Bb parts to make the C ones is the main way it is used.
+    """
+    return [
+        path
+        for path in sorted(root.rglob("*.mscz"))
+        if not any(part.startswith(".") for part in path.parts)  # .mscbackup
+    ]
 
 
-def find_scores(root: pathlib.Path, base_dir: pathlib.Path) -> list[pathlib.Path]:
-    """Every score under ``root``, skipping our own output and MuseScore's junk."""
-    found: list[pathlib.Path] = []
-    for path in sorted(root.rglob("*.mscz")):
-        if any(part.startswith(".") for part in path.parts):
-            continue  # MuseScore's backup folders
-        if OUR_OUTPUT_RE.match(path.name):
-            continue  # a part we generated earlier
-        if _under(path, base_dir):
-            continue  # inside the output library
-        found.append(path)
-    return found
+def other_key_folders(jobs: list[cli.Job], source_key: str) -> list[str]:
+    """Key folders the found scores sit in that are not ``source_key``'s.
+
+    The library is filed by key, so a score under the folder of another key
+    being read as this one almost certainly means the wrong folder was given.
+    """
+    mine = INSTRUMENTS[source_key].folder
+    elsewhere = {INSTRUMENTS[k].folder for k in KEYS} - {mine}
+    return sorted({
+        part for job in jobs if job.source for part in job.source.parts if part in elsewhere
+    })
 
 
-def brief(job: cli.Job, minor: bool) -> str:
+def brief(job: cli.Job) -> str:
     keys = ", ".join(plan.key for plan in job.plans)
     return (f"{job.source.name}\n      -> {job.name!r}, "
-            f"{key_name(job.info.fifths, minor)} ({job.info.fifths:+d})  [{keys}]")
+            f"{key_name(job.info.fifths, job.minor)} ({job.info.fifths:+d})  [{keys}]")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -87,7 +88,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def build_jobs(args) -> tuple[list[cli.Job], list[tuple[pathlib.Path, str]]]:
     jobs: list[cli.Job] = []
     skipped: list[tuple[pathlib.Path, str]] = []
-    for path in find_scores(args.folder.resolve(), args.base_dir):
+    for path in find_scores(args.folder.resolve()):
         try:
             info = read_score(path)
         except Exception as exc:  # a corrupt or not-really-a-score file
@@ -97,7 +98,7 @@ def build_jobs(args) -> tuple[list[cli.Job], list[tuple[pathlib.Path, str]]]:
             job = cli.build_job(
                 source=path, info=info, source_key=args.source_key, targets=args.targets,
                 base_dir=args.base_dir, song=args.song, collective=args.collective,
-                composer=args.composer, subtitle=args.subtitle,
+                composer=args.composer, subtitle=args.subtitle, minor=args.minor,
                 piano_mode_all=args.piano_mode, piano_mode_off=args.no_piano_mode,
             )
         except ValueError as exc:
@@ -134,13 +135,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\n{len(jobs)} score(s) under {args.folder.resolve()}, all read as "
           f"{args.source_key} instrument parts\n")
     for n, job in enumerate(jobs, 1):
+        print(f"  [{n}/{len(jobs)}] " + brief(job))
         if args.dry_run:
-            print(f"  [{n}/{len(jobs)}] " + brief(job, args.minor))
-            print(cli.describe_job(job, args.minor, indent="        "), "\n")
-        else:
-            print(f"  [{n}/{len(jobs)}] " + brief(job, args.minor))
+            print(cli.describe_job(job, indent="        "), "\n")
     for path, why in skipped:
         print(f"  -- skipping {path.name}: {why}")
+    stray = other_key_folders(jobs, args.source_key)
+    if stray:
+        print(f"\n  !! some of these sit under {', '.join(stray)} yet will all be read "
+              f"as {args.source_key} parts - is that the folder you meant?")
     if run_dir is not None:
         print(f"\n  Copies of everything produced go to {run_dir}")
     print()
@@ -166,8 +169,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{n}/{len(jobs)}] {job.source.name}")
             try:
                 ms.open_score(job.source)
-                cli.run_job(ms, job, minor=args.minor, base_dir=args.base_dir,
-                            run_dir=run_dir)
+                cli.run_job(ms, job, base_dir=args.base_dir, run_dir=run_dir)
                 done.append(job)
                 consecutive = 0
                 print(f"  done in {time.monotonic() - started:.0f}s\n")
