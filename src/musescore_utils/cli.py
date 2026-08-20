@@ -4,15 +4,22 @@ One document, three passes.  The score that is open - including any manual edits
 that were never saved - is retitled, transposed, recoloured and saved under each
 key in turn, so every version carries the same content.  Nothing is ever
 re-opened and the file it came from is never written to.
+
+The per-document work (build a Job, run it, verify it, copy what came out) lives
+in functions here so that make-parts-batch can drive the same routine over a
+whole folder; see batch.py.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
+import shutil
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from . import layout, score_file, ui, win32
 from .app import MuseScore
@@ -25,17 +32,32 @@ from .music import (
     title_suffix,
     transposition_between,
 )
-from .score_file import ScoreInfo, read_score, resolve_folder, score_name
+from .score_file import (
+    ScoreInfo,
+    find_date,
+    lines_without_key,
+    read_score,
+    resolve_folder,
+    score_name,
+)
 from .ui import UiError
 
 DEFAULT_BASE_DIR = pathlib.Path(
     r"C:\Users\hipop\OneDrive\Documentos\Partituras\Oficina de Choro"
 )
+# Everything a run produces is also copied here, into a folder named after the
+# moment the run started, so that what is *new* can be found (and uploaded)
+# without hunting through the library.
+DEFAULT_RUNS_DIR = pathlib.Path(os.path.expanduser("~")) / "Documents" / "musescore-utils runs"
+
 # What --collective stamps on a collectively composed piece.
 COLLECTIVE_COMPOSER = "Oficina de Choro"
 COLLECTIVE_SUBTITLE = "Composição Coletiva"
 COLLECTIVE_PREFIX = "(Composição Coletiva) "
 TOM_PREFIX = "Tom: "
+# The C part is the one piano and guitar players read, and they expect flats, so
+# it always gets the plugin's piano mode (Eb/Bb instead of D#/A#).
+PIANO_MODE_KEYS = ("C",)
 
 
 @dataclass
@@ -47,24 +69,85 @@ class VersionPlan:
     predicted_fifths: int
     mscz: pathlib.Path
     pdf: pathlib.Path
+    piano_mode: bool = False
     #: filled in during the run, read off MuseScore's Transpose dialog
     fifths: int | None = None
     tom: str = ""
+    lyricist: str = ""
+    copies: list[pathlib.Path] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
 
+@dataclass
+class Job:
+    """Everything one document needs, decided before MuseScore is touched."""
+
+    source: pathlib.Path | None
+    info: ScoreInfo
+    song: str
+    name: str
+    source_key: str
+    subtitle: str | None
+    composer: str | None
+    #: lyricist lines to keep above the "Tom: ..." one (the style of the piece)
+    keep_lines: list[str]
+    plans: list[VersionPlan]
+
+    @property
+    def problems(self) -> bool:
+        return any(p.problems for p in self.plans)
+
+
 # --- planning ---------------------------------------------------------------
-def build_plan(args, song: str, name: str, source_key: str, source_fifths: int) -> list[VersionPlan]:
-    """One pass per key, each transposing on from where the last one left off."""
+def collective_subtitle(existing: str) -> str:
+    """"Composição Coletiva", keeping the date the old subtitle carried.
+
+    Their subtitles say when the piece was written ("Composição coletiva da
+    Oficina de Choro do dia 15/07/2026"); the wording is standardised but that
+    date is the one thing that cannot be reconstructed, so it is carried over.
+    """
+    date = find_date(existing)
+    return f"{COLLECTIVE_SUBTITLE} {date}" if date else COLLECTIVE_SUBTITLE
+
+
+def build_job(
+    *,
+    source: pathlib.Path | None,
+    info: ScoreInfo,
+    source_key: str,
+    targets: list[str],
+    base_dir: pathlib.Path,
+    song: str | None = None,
+    name: str | None = None,
+    collective: bool = False,
+    composer: str | None = None,
+    subtitle: str | None = None,
+    piano_mode_all: bool = False,
+    piano_mode_off: bool = False,
+) -> Job:
+    song = (song or "").strip() or strip_title_suffix(info.title)
+    if not song and source is not None:
+        song = source.stem.replace("-", " ").replace("_", " ").strip()
+    if not song:
+        raise ValueError("could not work out the song name")
+
+    prefix = COLLECTIVE_PREFIX if collective else ""
+    name = name or score_name(song, prefix)
+    if subtitle is None and collective:
+        subtitle = collective_subtitle(info.subtitle)
+    if composer is None and collective:
+        composer = COLLECTIVE_COMPOSER
+
+    # One pass per key, each transposing on from where the last one left off.
     order = [source_key] + [k for k in KEYS if k != source_key]
-    order = [k for k in order if k in args.targets]
+    order = [k for k in order if k in targets]
     plans: list[VersionPlan] = []
-    previous_key, fifths = source_key, source_fifths
+    previous_key, fifths = source_key, info.fifths
     for key in order:
         transposition = transposition_between(previous_key, key)
         if transposition:
             fifths += transposition.fifths_delta
-        folder = resolve_folder(args.base_dir / INSTRUMENTS[key].folder, name)
+        folder = resolve_folder(base_dir / INSTRUMENTS[key].folder, name)
         base = f"({key}) {folder.name}"
         plans.append(
             VersionPlan(
@@ -74,67 +157,79 @@ def build_plan(args, song: str, name: str, source_key: str, source_fifths: int) 
                 predicted_fifths=fifths,
                 mscz=folder / f"{base}.mscz",
                 pdf=folder / f"{base}.pdf",
+                piano_mode=(not piano_mode_off) and (piano_mode_all or key in PIANO_MODE_KEYS),
             )
         )
         previous_key = key
-    return plans
+
+    return Job(
+        source=source,
+        info=info,
+        song=song,
+        name=name,
+        source_key=source_key,
+        subtitle=subtitle,
+        composer=composer,
+        keep_lines=lines_without_key(info.lyricist),
+        plans=plans,
+    )
 
 
-def describe(source: pathlib.Path | None, info: ScoreInfo, song: str, name: str,
-             source_key: str, plans: list[VersionPlan], subtitle: str | None,
-             composer: str | None, minor: bool) -> str:
+def describe_job(job: Job, minor: bool, indent: str = "") -> str:
     lines = [
-        "",
-        f"Open score   : {source if source else '(unsaved score)'}",
-        f"  title      : {info.title!r} -> song name {song!r}",
-        f"  written for: {source_key} instruments",
-        f"  score name : {name!r}",
-        f"  subtitle   : {subtitle!r}" if subtitle else "  subtitle   : left as it is",
-        f"  composer   : {composer!r}" if composer else "  composer   : left as it is",
-        "",
-        "  The score in MuseScore is edited in place, three times over, and saved",
-        "  under each key - unsaved manual edits are kept and reach all versions.",
-        "",
-        "Passes:",
+        f"Score        : {job.source if job.source else '(unsaved score)'}",
+        f"  title      : {job.info.title!r} -> song name {job.song!r}",
+        f"  written for: {job.source_key} instruments, key "
+        f"{key_name(job.info.fifths, minor)} ({job.info.fifths:+d})",
+        f"  score name : {job.name!r}",
+        f"  subtitle   : {job.subtitle!r}" if job.subtitle else "  subtitle   : left as it is",
+        f"  composer   : {job.composer!r}" if job.composer else "  composer   : left as it is",
+        f"  lyricist   : {' / '.join(job.keep_lines + ['Tom: <key>'])}",
     ]
-    for n, plan in enumerate(plans, 1):
+    for n, plan in enumerate(job.plans, 1):
         move = str(plan.transposition) if plan.transposition else "no transposition"
         lines += [
             f"  {n}. [{plan.key:>2}] {plan.title!r}",
-            f"        {move}, then Tom: {key_name(plan.predicted_fifths, minor)} (expected)",
+            f"        {move}, then Tom: {key_name(plan.predicted_fifths, minor)} (expected)"
+            f"{', piano mode' if plan.piano_mode else ''}",
             f"        -> {plan.mscz}",
         ]
         existing = [p.name for p in (plan.mscz, plan.pdf) if p.exists()]
         if existing:
             lines.append(f"        !! replacing {len(existing)} existing file(s)")
-    return "\n".join(lines + [""])
+    return "\n".join(indent + line for line in lines)
 
 
-# --- one pass ---------------------------------------------------------------
-def run_pass(ms: MuseScore, plan: VersionPlan, *, first: bool, subtitle: str | None,
-             composer: str | None, piano_mode: bool, minor: bool) -> None:
+# --- running ---------------------------------------------------------------
+def run_pass(ms: MuseScore, plan: VersionPlan, job: Job, *, first: bool, minor: bool) -> None:
     ms.log(f"[{plan.key}] {plan.title}")
     ms.require_no_modal()
     ms.set_frame_text("title", plan.title)
     if first:
         # Subtitle and composer say what the piece is, not which key it is in,
         # so they only need writing once.
-        if subtitle is not None:
-            ms.set_frame_text("subtitle", subtitle)
-        if composer is not None:
-            ms.set_frame_text("composer", composer)
+        if job.subtitle is not None:
+            ms.set_frame_text("subtitle", job.subtitle)
+        if job.composer is not None:
+            ms.set_frame_text("composer", job.composer)
     if plan.transposition:
         ms.transpose(plan.transposition)
     # Read the key *after* transposing: that is the key this part is written in.
     plan.fifths = ms.read_key_fifths()
     plan.tom = key_name(plan.fifths, minor=minor)
-    ms.set_frame_text("lyricist", TOM_PREFIX + plan.tom)
-    ms.run_plugin(piano_mode=piano_mode)
+    plan.lyricist = "\n".join(job.keep_lines + [TOM_PREFIX + plan.tom])
+    ms.set_frame_text("lyricist", plan.lyricist)
+    ms.run_plugin(piano_mode=plan.piano_mode)
     ms.save_as(plan.mscz)
     ms.export_pdf(plan.pdf)
 
 
-def verify(plan: VersionPlan, subtitle: str | None, composer: str | None) -> list[str]:
+def _flat(text: str) -> str:
+    """Compare frame texts without caring about stray blank lines or spacing."""
+    return "\n".join(line.strip() for line in text.splitlines() if line.strip())
+
+
+def verify(plan: VersionPlan, job: Job) -> list[str]:
     problems: list[str] = []
     for path in (plan.mscz, plan.pdf):
         if not path.exists():
@@ -142,14 +237,14 @@ def verify(plan: VersionPlan, subtitle: str | None, composer: str | None) -> lis
     if not plan.mscz.exists():
         return problems
     saved = read_score(plan.mscz)
-    checks = {"title": plan.title, "lyricist": TOM_PREFIX + plan.tom}
-    if subtitle is not None:
-        checks["subtitle"] = subtitle
-    if composer is not None:
-        checks["composer"] = composer
+    checks = {"title": plan.title, "lyricist": plan.lyricist}
+    if job.subtitle is not None:
+        checks["subtitle"] = job.subtitle
+    if job.composer is not None:
+        checks["composer"] = job.composer
     for kind, expected in checks.items():
-        actual = getattr(saved, kind).strip()
-        if actual != expected:
+        actual = getattr(saved, kind)
+        if _flat(actual) != _flat(expected):
             problems.append(f"{kind} is {actual!r}, expected {expected!r}")
         if saved.counts.get(kind, 0) > 1:
             problems.append(f"the score has {saved.counts[kind]} {kind} texts, expected 1")
@@ -164,6 +259,58 @@ def verify(plan: VersionPlan, subtitle: str | None, composer: str | None) -> lis
             f"{key_name(plan.predicted_fifths)} - check the transposition"
         )
     return problems
+
+
+def copy_outputs(plan: VersionPlan, base_dir: pathlib.Path,
+                 run_dir: pathlib.Path | None) -> list[pathlib.Path]:
+    """Copy this version's files into the run folder, keeping the key/score tree."""
+    if run_dir is None:
+        return []
+    out: list[pathlib.Path] = []
+    for src in (plan.mscz, plan.pdf):
+        if not src.exists():
+            continue
+        try:
+            relative = src.relative_to(base_dir)
+        except ValueError:
+            relative = pathlib.Path(src.name)
+        dst = run_dir / relative
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        out.append(dst)
+    return out
+
+
+def run_job(ms: MuseScore, job: Job, *, minor: bool, base_dir: pathlib.Path,
+            run_dir: pathlib.Path | None) -> None:
+    """Run every pass of one document.  Raises if a step fails."""
+    for n, plan in enumerate(job.plans):
+        started = time.monotonic()
+        run_pass(ms, plan, job, first=n == 0, minor=minor)
+        plan.problems = verify(plan, job)
+        plan.copies = copy_outputs(plan, base_dir, run_dir)
+        status = "ok" if not plan.problems else "PROBLEMS"
+        print(f"  {status} in {time.monotonic() - started:.0f}s\n")
+
+
+def summarize(jobs: list[Job], run_dir: pathlib.Path | None) -> None:
+    print("Summary")
+    copied = 0
+    for job in jobs:
+        if len(jobs) > 1:
+            print(f"  {job.name}")
+        for plan in job.plans:
+            copied += len(plan.copies)
+            pad = "    " if len(jobs) > 1 else "  "
+            if plan.problems:
+                print(f"{pad}[{plan.key}] PROBLEMS in {plan.mscz.parent}")
+                for problem in plan.problems:
+                    print(f"{pad}      - {problem}")
+            else:
+                print(f"{pad}[{plan.key}] {plan.mscz.parent}  (.mscz + .pdf, "
+                      f"Tom: {plan.tom}{', piano mode' if plan.piano_mode else ''})")
+    if run_dir is not None:
+        print(f"\n  {copied} file(s) copied to {run_dir}")
 
 
 # --- cli --------------------------------------------------------------------
@@ -183,30 +330,29 @@ def choose_key(prompt: str) -> str:
         print(f"  please answer one of {', '.join(KEYS)}")
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(
-        prog="make-parts",
-        description="Produce the C, Bb and Eb versions of the score open in MuseScore.",
-    )
-    p.add_argument("--source-key", choices=list(KEYS),
-                   help="which instrument the open score is currently written for")
+def add_common_args(p: argparse.ArgumentParser) -> None:
+    """Flags shared by make-parts and make-parts-batch."""
     p.add_argument("--targets", default=",".join(KEYS),
                    help="comma separated subset of C,Bb,Eb to produce (default: all)")
-    p.add_argument("--song", help="song name for the title (default: read from the score)")
-    p.add_argument("--score-name", help="folder / file base name (default: from the song name)")
     p.add_argument("--collective", action="store_true",
                    help=f"collectively composed piece: composer {COLLECTIVE_COMPOSER!r}, "
-                        f"subtitle {COLLECTIVE_SUBTITLE!r} and files named "
-                        f"'(Bb) {COLLECTIVE_PREFIX}Song'")
+                        f"subtitle {COLLECTIVE_SUBTITLE!r} (keeping any date the old "
+                        f"subtitle had) and files named '(Bb) {COLLECTIVE_PREFIX}Song'")
     p.add_argument("--composer", help="composer text to write (implied by --collective)")
     p.add_argument("--subtitle", help="subtitle text to write (implied by --collective)")
     p.add_argument("--minor", action="store_true",
                    help="write the Tom: text as a minor key (A -> F#m)")
-    p.add_argument("--file", type=pathlib.Path,
-                   help="read the song name from this .mscz instead of the open score")
     p.add_argument("--base-dir", type=pathlib.Path, default=DEFAULT_BASE_DIR)
+    p.add_argument("--run-dir", type=pathlib.Path,
+                   help="copy everything produced here (default: a new timestamped "
+                        f"folder under {DEFAULT_RUNS_DIR})")
+    p.add_argument("--no-run-dir", action="store_true",
+                   help="do not copy the output anywhere else")
     p.add_argument("--piano-mode", action="store_true",
-                   help="tick the plugin's piano mode (Eb/Bb instead of D#/A#)")
+                   help="tick the plugin's piano mode for every key, not just "
+                        f"{'/'.join(PIANO_MODE_KEYS)}")
+    p.add_argument("--no-piano-mode", action="store_true",
+                   help="never tick piano mode, not even for the C part")
     p.add_argument("--dry-run", action="store_true", help="print the plan and stop")
     p.add_argument("--yes", "-y", action="store_true", help="do not ask for confirmation")
     p.add_argument("--settle", type=float, default=1.0,
@@ -215,24 +361,62 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="print the measured UI coordinates as JSON and exit")
     p.add_argument("--windows", action="store_true",
                    help="list MuseScore's windows (for adjusting coordinates) and exit")
-    args = p.parse_args(argv)
+
+
+def check_targets(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     args.targets = [t.strip() for t in args.targets.split(",") if t.strip()]
     unknown = [t for t in args.targets if t not in KEYS]
     if unknown:
         p.error(f"unknown target key(s): {', '.join(unknown)}")
+
+
+def run_dir_for(args: argparse.Namespace) -> pathlib.Path | None:
+    if args.no_run_dir:
+        return None
+    if args.run_dir:
+        return args.run_dir
+    return DEFAULT_RUNS_DIR / datetime.now().strftime("%Y-%m-%d %H-%M-%S")
+
+
+def diagnostics(args: argparse.Namespace) -> bool:
+    """--print-layout / --windows; True when one of them ran."""
+    if args.print_layout:
+        print(layout.dump_defaults())
+        return True
+    if args.windows:
+        for w in win32.find_windows(exe_regex=layout.WINDOWS["exe"]):
+            print(f"{w.cls:<34} {str(w.rect):<28} {w.title!r}")
+        return True
+    return False
+
+
+def announce_start() -> None:
+    print("\nHands off the mouse and keyboard - starting in 3s "
+          "(slam the pointer into a screen corner to abort)\n")
+    time.sleep(3)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        prog="make-parts",
+        description="Produce the C, Bb and Eb versions of the score open in MuseScore.",
+    )
+    p.add_argument("--source-key", choices=list(KEYS),
+                   help="which instrument the open score is currently written for")
+    p.add_argument("--song", help="song name for the title (default: read from the score)")
+    p.add_argument("--score-name", help="folder / file base name (default: from the song name)")
+    p.add_argument("--file", type=pathlib.Path,
+                   help="read the song name from this .mscz instead of the open score")
+    add_common_args(p)
+    args = p.parse_args(argv)
+    check_targets(p, args)
     return args
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     win32.ensure_dpi_aware()
-
-    if args.print_layout:
-        print(layout.dump_defaults())
-        return 0
-    if args.windows:
-        for w in win32.find_windows(exe_regex=layout.WINDOWS["exe"]):
-            print(f"{w.cls:<34} {str(w.rect):<28} {w.title!r}")
+    if diagnostics(args):
         return 0
 
     applied = layout.load_overrides()
@@ -246,28 +430,36 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    # The open document is the source; its file is only read for the song name.
+    # The open document is the source; its file is only read for its metadata.
     source = args.file.resolve() if args.file else score_file.active_score(window_title)
     if args.file and not source.exists():
         print(f"error: {source} does not exist", file=sys.stderr)
         return 2
     info = read_score(source) if source else ScoreInfo(path=pathlib.Path())
-
-    song = args.song or strip_title_suffix(info.title)
-    if not song:
-        print("error: could not work out the song name; pass --song", file=sys.stderr)
-        return 2
-    prefix = COLLECTIVE_PREFIX if args.collective else ""
-    name = args.score_name or score_name(song, prefix)
-    subtitle = args.subtitle or (COLLECTIVE_SUBTITLE if args.collective else None)
-    composer = args.composer or (COLLECTIVE_COMPOSER if args.collective else None)
     source_key = args.source_key or choose_key("Which instrument is this score written for?")
 
-    plans = build_plan(args, song, name, source_key, info.fifths)
-    if not plans:
+    try:
+        job = build_job(
+            source=source, info=info, source_key=source_key, targets=args.targets,
+            base_dir=args.base_dir, song=args.song, name=args.score_name,
+            collective=args.collective, composer=args.composer, subtitle=args.subtitle,
+            piano_mode_all=args.piano_mode, piano_mode_off=args.no_piano_mode,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}; pass --song", file=sys.stderr)
+        return 2
+    if not job.plans:
         print("error: no target keys left to produce", file=sys.stderr)
         return 2
-    print(describe(source, info, song, name, source_key, plans, subtitle, composer, args.minor))
+
+    run_dir = run_dir_for(args)
+    print()
+    print(describe_job(job, args.minor))
+    print("\n  The score in MuseScore is edited in place and saved under each key -")
+    print("  unsaved manual edits are kept and reach all versions.")
+    if run_dir is not None:
+        print(f"  Copies of everything produced go to {run_dir}")
+    print()
 
     if args.dry_run:
         return 0
@@ -275,19 +467,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     clipboard = ui.read_clipboard()
-    print("\nHands off the mouse and keyboard - starting in 3s "
-          "(slam the pointer into a screen corner to abort)\n")
-    time.sleep(3)
-
+    announce_start()
     try:
         ms.bind_active()
-        for n, plan in enumerate(plans):
-            started = time.monotonic()
-            run_pass(ms, plan, first=n == 0, subtitle=subtitle, composer=composer,
-                     piano_mode=args.piano_mode, minor=args.minor)
-            plan.problems = verify(plan, subtitle, composer)
-            status = "ok" if not plan.problems else "PROBLEMS"
-            print(f"  {status} in {time.monotonic() - started:.0f}s\n")
+        run_job(ms, job, minor=args.minor, base_dir=args.base_dir, run_dir=run_dir)
     except (UiError, TimeoutError) as exc:
         print(f"\nerror: {exc}", file=sys.stderr)
         print("The score is still open with the edits made so far; undo what you "
@@ -296,15 +479,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         ui.restore_clipboard(clipboard)
 
-    print("Summary")
-    for plan in plans:
-        if plan.problems:
-            print(f"  [{plan.key}] PROBLEMS in {plan.mscz.parent}")
-            for problem in plan.problems:
-                print(f"        - {problem}")
-        else:
-            print(f"  [{plan.key}] {plan.mscz.parent}  (.mscz + .pdf, Tom: {plan.tom})")
-    return 1 if any(p.problems for p in plans) else 0
+    summarize([job], run_dir)
+    return 1 if job.problems else 0
 
 
 if __name__ == "__main__":

@@ -19,6 +19,8 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+SPI_GETWORKAREA = 0x0030
+SW_MAXIMIZE = 3
 SW_RESTORE = 9
 
 WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
@@ -180,6 +182,33 @@ def wait_for_window_gone(hwnd: int, timeout: float = 10.0, poll: float = 0.15) -
 
 def foreground() -> int:
     return user32.GetForegroundWindow()
+
+
+def work_area() -> tuple[int, int, int, int]:
+    """The primary screen minus the taskbar: what a maximised window covers."""
+    r = wt.RECT()
+    user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(r), 0)
+    return (r.left, r.top, r.right, r.bottom)
+
+
+def covers_work_area(win: "Win") -> bool:
+    """Is this window really maximised over the whole work area?
+
+    IsZoomed() is not enough: MuseScore can restore a saved geometry that
+    Windows still calls zoomed while the window sits 16px off, and then its
+    reported rect no longer lines up with where its content is drawn - every
+    offset measured from the corner lands in the wrong place.
+    """
+    left, top, right, bottom = work_area()
+    return (win.rect[0] <= left and win.rect[1] <= top
+            and win.rect[2] >= right and win.rect[3] >= bottom)
+
+
+def remaximize(hwnd: int) -> None:
+    """Force a real maximise, even from a bogus already-zoomed state."""
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    time.sleep(0.4)
+    user32.ShowWindow(hwnd, SW_MAXIMIZE)
 
 
 def activate(hwnd: int) -> None:

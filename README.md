@@ -1,13 +1,15 @@
 # musescore-utils
 
-Tools for turning one MuseScore lead sheet into the coloured C / Bb / Eb parts used
+Tools for turning MuseScore lead sheets into the coloured C / Bb / Eb parts used
 in the Oficina de Choro folders.
 
 - **`plugins/easy_colorful_notation.qml`** – MuseScore plugin: big pitch-name
   coloured noteheads, one canonical spelling per pitch. No transposition.
-- **`make-parts`** – Python automation: drives MuseScore itself to produce the
-  C, Bb and Eb version of the open score (titles, transposition, plugin, `.mscz`
-  + `.pdf`, filed in the right folder).
+- **`make-parts`** – drives MuseScore itself to produce the C, Bb and Eb version
+  of the **open** score (titles, transposition, plugin, `.mscz` + `.pdf`, filed
+  in the right folder).
+- **`make-parts-batch`** – the same thing for **every score in a folder**, opened
+  one after another. This is the one for restyling a pile of old scores.
 
 ---
 
@@ -45,7 +47,7 @@ Plugins ▸ Composing/arranging tools (it is enabled on this machine, in
 
 ---
 
-## 2. `make-parts` — the automation
+## 2. `make-parts` — one open score
 
 ```bash
 uv run make-parts --source-key C --collective
@@ -68,7 +70,8 @@ Pass 1 (the key the score is already in):
    `--subtitle` / `--composer` are given) — they say what the piece is, not what
    key it is in, so they are written once;
 3. read the key off Tools ▸ Transpose and set the **lyricist** to `Tom: <key>`;
-4. run the Easy Colorful Notation plugin;
+4. run the Easy Colorful Notation plugin — with **piano mode for the C part**,
+   since that is the one piano and guitar players read;
 5. File ▸ Save as ▸ *On your computer* → the target `.mscz`;
 6. File ▸ Export ▸ PDF, *All parts combined in one file* → the target `.pdf`.
 
@@ -85,11 +88,21 @@ off:
 Transposition chains, so pass 3 moves on from pass 2 (C → Bb is a major second
 up, then Bb → Eb is a perfect fourth down).
 
-Every text is **added or edited automatically**: the title, subtitle, composer
-and lyricist are located on the page, and whichever is missing is created
-through Add ▸ Text instead. Afterwards each saved `.mscz` is re-opened and
-checked — the four texts, exactly one of each, and a key signature matching what
-the Transpose dialog reported.
+Afterwards each saved `.mscz` is re-opened and checked: the texts it should
+have, exactly one of each, and a key signature matching what the Transpose
+dialog reported.
+
+### What happens to each text
+
+Every one of them is **added or edited automatically** — the four frame texts are
+located on the page and whichever is missing is created through Add ▸ Text.
+
+| text | what it ends up saying |
+| --- | --- |
+| title | `<song> (Bb - Sax Tenor)` — the song name comes from `--song`, else from the score's own title with any such suffix stripped |
+| subtitle | only touched with `--collective` / `--subtitle`. `--collective` writes `Composição Coletiva`, **keeping the date** the old subtitle had: `Composição coletiva da Oficina de Choro do dia 15/07/2026` becomes `Composição Coletiva 15/07/2026` |
+| composer | only touched with `--collective` / `--composer` (`Oficina de Choro`) |
+| lyricist | `Tom: <key>`. Anything already there that is **not** a `Tom:` line — the style of the piece, `Choro`, `Maxixe`, an arranger credit — is kept, and the key goes on a new line under it |
 
 ### How the key is detected
 
@@ -106,8 +119,11 @@ This is why the lyricist is written after transposing, not before.
 ### Requirements
 
 - MuseScore Studio 4.6 running, with the score open, at 100 % display scaling
-- `View ▸ Show frames` on (that dashed frame border is how the title, composer
-  and lyricist texts are located on the page)
+- the score window maximised (it is re-maximised automatically if MuseScore
+  restored it to some other geometry, since every coordinate is an offset from
+  the window's own corner)
+- `View ▸ Show frames` on — the dashed frame border is how the title, composer
+  and lyricist texts are found; without it the run stops rather than guess
 - [uv](https://docs.astral.sh/uv/); everything else is installed by `uv run`
 
 Check the plan before committing to it — it prints every path, title and
@@ -120,22 +136,69 @@ uv run make-parts --source-key C --collective --dry-run
 A full run takes about 2 minutes and drives the real mouse and keyboard: **hands
 off until it finishes**. Slam the pointer into a screen corner to abort.
 
-### Options
+---
 
-| Option | Purpose |
-| --- | --- |
-| `--collective` | collectively composed piece: composer `Oficina de Choro`, subtitle `Composição Coletiva`, and files named `(Bb) (Composição Coletiva) Song` |
-| `--composer "..."` / `--subtitle "..."` | write these texts instead (implied by `--collective`) |
-| `--song "Deu samba"` | song name for the title; default is the score's current title minus any `(Bb - Sax Tenor)` suffix |
-| `--score-name "..."` | folder / file base name, overriding the one built from the song name |
-| `--targets Bb,Eb` | only build some keys (default `C,Bb,Eb`) |
-| `--minor` | write `Tom:` as a minor key (`A` → `F#m`) |
-| `--file <path.mscz>` | read the song name from this file instead of the open score |
-| `--base-dir <path>` | somewhere other than `…\Partituras\Oficina de Choro` |
-| `--piano-mode` | tick the plugin's piano mode (`Eb`/`Bb` instead of `D#`/`A#`) |
-| `--settle 1.5` | multiply every UI wait, for when MuseScore is being slow |
-| `--dry-run`, `-y/--yes` | print the plan and stop / skip the confirmation |
-| `--windows`, `--print-layout` | diagnostics, see *Calibration* |
+## 3. `make-parts-batch` — a whole folder
+
+```bash
+uv run make-parts-batch "C:\Users\hipop\Downloads\para-colorir" --source-key C
+```
+
+Every `.mscz` under the folder (recursively) is opened in MuseScore and put
+through exactly the routine above, then closed again. Two things it skips by
+itself: files already named like our own output (`(Bb) Something.mscz`) and
+anything inside the output library.
+
+- **`--source-key` is required and applies to all of them**: it says which
+  instrument the scores in the folder are written for, and so how far each pass
+  has to transpose. One folder per key.
+- `--targets Bb,Eb` to produce only some keys.
+- `--skip-existing` skips a score whose output files are all there already, so a
+  batch that died half way can just be run again.
+- A score that fails is reported and the batch carries on (`--stop-on-error` to
+  stop instead); three failures in a row abort the run, since by then it is the
+  setup that is wrong and not the files.
+- `--limit 2` to try it on the first couple first.
+
+Old files bring up MuseScore's **"this file was last saved in MuseScore 3.x"**
+notice, in a couple of different sizes. It is clicked through automatically: the
+OK button is the one accent-blue thing on the dialog, so it is found by colour
+rather than by a memorised position (with Enter as a fallback). Ticking *Don't
+ask again* yourself once makes MuseScore stop asking altogether.
+
+MuseScore 3 files are read for their title, composer and key signature too — the
+old `<style>Title</style>` spelling and `<accidental>` key signatures included.
+
+---
+
+## 4. Where the files go
+
+With `--collective`:
+
+```
+…\Partituras\Oficina de Choro\
+  Dó\        (Composição Coletiva) Deu Samba\  (C) (Composição Coletiva) Deu Samba.mscz + .pdf
+  Si Bemol\  (Composição Coletiva) Deu Samba\  (Bb) …
+  Mi Bemol\  (Composição Coletiva) Deu Samba\  (Eb) …
+```
+
+and without it, `Dó\Deu Samba\(C) Deu Samba.mscz`. The name is the song in Title
+Case; an existing folder is reused when its name only differs in case, accents or
+repeated spaces, so `(Composição Coletiva)  Insatisfeita` does not get a twin.
+Override the whole thing with `--score-name`.
+
+**Everything produced is also copied to a fresh run folder**, named after the
+moment the run started:
+
+```
+%USERPROFILE%\Documents\musescore-utils runs\2026-08-20 00-48-31\
+  Dó\Deu Samba\(C) Deu Samba.mscz + .pdf
+  Si Bemol\…
+```
+
+That is the "what did this run make" pile — the key/score folders are kept, so it
+can be dragged into Google Drive as it is. `--run-dir <path>` puts it somewhere
+specific, `--no-run-dir` turns the copying off.
 
 ### Transposition and keys
 
@@ -154,32 +217,45 @@ the key signature (a source in A major):
 `Tom:` shows each part's **own** written key, matching the older scores in the
 library (Ao Léu: `D` / `E` / `B`).
 
-### Where files land
+---
 
-With `--collective`:
+## 5. Options
 
-```
-…\Partituras\Oficina de Choro\
-  Dó\        (Composição Coletiva) Deu Samba\  (C) (Composição Coletiva) Deu Samba.mscz + .pdf
-  Si Bemol\  (Composição Coletiva) Deu Samba\  (Bb) …
-  Mi Bemol\  (Composição Coletiva) Deu Samba\  (Eb) …
-```
+Both commands take these:
 
-and without it, `Dó\Deu Samba\(C) Deu Samba.mscz`. The name is the song in Title
-Case; an existing folder is reused when its name only differs in case, accents or
-repeated spaces, so `(Composição Coletiva)  Insatisfeita` does not get a twin.
-Override the whole thing with `--score-name`.
+| Option | Purpose |
+| --- | --- |
+| `--collective` | collectively composed piece: composer `Oficina de Choro`, subtitle `Composição Coletiva` (+ any date the old subtitle carried), files named `(Bb) (Composição Coletiva) Song` |
+| `--composer "..."` / `--subtitle "..."` | write these texts instead (implied by `--collective`) |
+| `--targets Bb,Eb` | only build some keys (default `C,Bb,Eb`) |
+| `--minor` | write `Tom:` as a minor key (`A` → `F#m`) |
+| `--base-dir <path>` | somewhere other than `…\Partituras\Oficina de Choro` |
+| `--run-dir <path>` / `--no-run-dir` | where the copies of this run go / do not copy |
+| `--piano-mode` / `--no-piano-mode` | piano mode for *every* key / for none, instead of just the C part |
+| `--settle 1.5` | multiply every UI wait, for when MuseScore is being slow |
+| `--dry-run`, `-y/--yes` | print the plan and stop / skip the confirmation |
+| `--windows`, `--print-layout` | diagnostics, see *Calibration* |
 
-### Safety
+`make-parts` only: `--source-key`, `--song`, `--score-name`, `--file <path.mscz>`
+(read the song name from there instead of from the open score).
+`make-parts-batch` only: the folder, `--limit`, `--skip-existing`,
+`--stop-on-error`.
 
-- The file the score came from is **never written to**: Save As moves the open
+---
+
+## 6. Safety
+
+- The file a score came from is **never written to**: Save As moves the open
   document to the new path, so the original keeps whatever it had.
+- Only the document the tool opened is ever closed, and only after checking its
+  name — a score you have open beside it is left alone.
 - Existing target files are replaced (the plan says so up front, and the Windows
   "replace it?" prompt is answered with *Yes*).
-- Nothing is deleted, and a failure stops the run with the reason. The score
-  stays open with the edits made so far, so Ctrl+Z is enough to back out.
+- Nothing is deleted, and a failure stops that score with the reason. In
+  `make-parts` the score stays open with the edits made so far, so Ctrl+Z is
+  enough to back out.
 
-### Calibration
+## 7. Calibration
 
 Menu items and dialog controls are stored as offsets **inside their own window**
 (`src/musescore_utils/layout.py`), and every window is located at run time
@@ -198,15 +274,16 @@ over the defaults at startup, no code change needed.
 
 Measured against MuseScore Studio 4.6.5 on Windows 11, 1920×1080 at 100 %.
 
-### Layout of the code
+## 8. Layout of the code
 
 | file | job |
 | --- | --- |
-| `cli.py` | plan, confirm, run each pass, verify the output |
+| `cli.py` | the plan for one document, running its passes, verifying, copying |
+| `batch.py` | scanning a folder and driving `cli` over every score in it |
 | `app.py` | one method per step of the manual routine |
 | `ui.py` | clicks, menus, dropdowns, dialogs, clipboard-based typing |
 | `score_view.py` | reads the canvas pixels: page, title frame, text positions |
 | `score_file.py` | reads `.mscz`/`session.json`; folder and file naming |
 | `music.py` | instrument keys, intervals, key-signature names |
 | `layout.py` | every measured coordinate, overridable via JSON |
-| `win32.py` | window enumeration, activation, dialog controls |
+| `win32.py` | window enumeration, activation, geometry, dialog controls |

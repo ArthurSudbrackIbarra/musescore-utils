@@ -52,6 +52,26 @@ class MuseScore:
     def focus(self) -> Win:
         return ui.focus_window(self.window)
 
+    def ensure_maximized(self) -> Win:
+        """Maximise the window we work on; every offset here assumes it.
+
+        The menu bar and the canvas are addressed as offsets from the window's
+        own corner, and a restored window has a title bar where a maximised one
+        does not - so a windowed MuseScore would put every click ~30px off.
+        """
+        win = self.window
+        if not win32.covers_work_area(win):
+            self.log("  maximising the score window (the coordinates assume it)")
+            win32.remaximize(win.hwnd)
+            self.pause(1.2)
+            win = self.window
+            if not win32.covers_work_area(win):
+                raise UiError(
+                    f"the MuseScore window {win.rect} does not cover the screen "
+                    f"{win32.work_area()}; maximise it and run again"
+                )
+        return ui.focus_window(win)
+
     def escape(self, times: int = 2) -> None:
         ui.escape_menus()
         ui.press(*(["escape"] * times))
@@ -66,11 +86,18 @@ class MuseScore:
         ui.press("ctrl+a", settle=0.4)
 
     def wait_title(self, stem: str, timeout: float = 30.0) -> None:
+        """Wait for the window to be titled after ``stem``.
+
+        MuseScore names the window after the open file, dropping the extension
+        for its own files but keeping it for one it had to convert, so both
+        spellings count.
+        """
+        wanted = {stem, f"{stem}.mscz"}
         deadline = time.monotonic() + timeout
         seen = ""
         while time.monotonic() < deadline:
             seen = self.title
-            if seen == stem:
+            if seen in wanted:
                 return
             time.sleep(0.25)
         raise UiError(f"MuseScore still shows {seen!r} instead of {stem!r}")
@@ -91,7 +118,114 @@ class MuseScore:
             time.sleep(1.0)
         raise UiError("a MuseScore dialog stayed open; aborting")
 
+    @staticmethod
+    def _closed(hwnd: int, timeout: float) -> bool:
+        try:
+            win32.wait_for_window_gone(hwnd, timeout=timeout)
+            return True
+        except TimeoutError:
+            return False
+
+    def dismiss_notice(self, timeout: float = 15.0) -> bool:
+        """Click through the "this file was last saved in MuseScore 3.x" notice.
+
+        Opening an old score pops it up, in one of several sizes depending on
+        how much MuseScore has to say.  Qt draws its controls itself, so there
+        is nothing to enumerate - but the OK button is the one accent-coloured
+        thing on it, which is enough to find it.  That is preferred over just
+        pressing Enter because the bigger variant also offers a "Watch video"
+        button, and only the blue one is certainly the right one.
+
+        The window can exist for a second or two before it paints anything, so
+        the button is waited for rather than demanded straight away.  Only ever
+        called right after opening a file, so no other kind of dialog can be
+        caught by it.
+        """
+        dialog = ui.find_modal(layout.WINDOWS["generic_dialog_title"], min_size=(300, 200))
+        if dialog is None:
+            return False
+        self.log(f"  dismiss the version notice ({dialog.width}x{dialog.height})")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            point = score_view.accent_button(dialog)
+            if point is not None:
+                self.log(f"    its OK button is at {point}")
+                ui.click(point, settle=1.0)
+                if self._closed(dialog.hwnd, 5.0):
+                    return True
+                break  # it painted and was clicked, but stayed: try the keyboard
+            if not win32.find_windows(exe_regex=layout.WINDOWS["exe"], title=dialog.title,
+                                      cls_regex=layout.WINDOWS["dialog_cls"],
+                                      min_size=(300, 200)):
+                return True  # it went away on its own
+            time.sleep(0.5)  # still painting
+
+        win32.activate(dialog.hwnd)
+        time.sleep(0.4)
+        ui.press("enter", settle=1.0)  # Enter activates the default button
+        if self._closed(dialog.hwnd, 5.0):
+            return True
+        raise UiError(
+            f"could not dismiss the {dialog.width}x{dialog.height} MuseScore notice; "
+            "dismiss it by hand (its 'Don't ask again' box stops it coming back)"
+        )
+
     # --- documents ---------------------------------------------------------
+    def open_score(self, path: pathlib.Path) -> Win:
+        """Open a file and work on it from now on.
+
+        Used by the batch runner; the single-score flow binds whatever is
+        already in front instead (bind_active).
+        """
+        self.log(f"  open {path.name}")
+        self.focus()
+        self.escape()
+        popup = ui.open_menu("file", win=self.window)
+        ui.click_menu_item(popup, "file", "open", settle=1.0)
+        native = ui.native_dialog(r".", timeout=20.0)
+        ui.submit_path(native, str(path))
+
+        # A converted MuseScore 3 file keeps its extension in the window title.
+        wanted = {path.stem, path.name}
+        deadline = time.monotonic() + 120.0
+        while time.monotonic() < deadline:
+            if self.dismiss_notice():
+                continue  # the load only carries on once the notice is gone
+            for win in ui.main_windows():
+                if win.title.lstrip("*").strip() in wanted:
+                    self._hwnd = win.hwnd
+                    return self.ensure_maximized()
+            time.sleep(0.5)
+        raise UiError(f"{path.name} did not open in MuseScore")
+
+    def close_document(self, expect: set[str] | None = None) -> None:
+        """Close the document we are working on, so a batch does not pile up.
+
+        ``expect`` lists the titles this document may legitimately have by now
+        (the file we opened, or any of the names we saved it as).  Anything else
+        means the binding slipped onto another window - very possibly a score
+        the user is working on - and then nothing gets closed.
+
+        Everything wanted has been saved by now, so an unexpected "save
+        changes?" prompt is answered with *Don't save*: the target files are
+        already written and the score's own file must stay untouched.
+        """
+        title = self.title
+        if expect is not None and {title, title.removesuffix(".mscz")}.isdisjoint(expect):
+            self.log(f"  ! not closing {title!r}: it is not the document we opened")
+            self._hwnd = None
+            return
+        self.log(f"  close {title!r}")
+        self.focus()
+        self.escape()
+        popup = ui.open_menu("file", win=self.window)
+        ui.click_menu_item(popup, "file", "close", settle=1.5)
+        prompt = ui.find_modal(layout.WINDOWS["generic_dialog_title"], min_size=(400, 150))
+        if prompt is not None:
+            self.log("  ! MuseScore asked about unsaved changes; answering 'don't save'")
+            ui.click(ui.frac(prompt, layout.SAVE_PROMPT["dont_save"]), settle=1.0)
+        self._hwnd = None
+
     def bind_active(self) -> Win:
         """Take over the score window that is in front right now.
 
@@ -104,7 +238,7 @@ class MuseScore:
             raise UiError("no score is open in MuseScore")
         self._hwnd = win.hwnd
         self.log(f"  working on {win.title.lstrip('*')!r}")
-        return ui.focus_window(win)
+        return self.ensure_maximized()
 
     # --- frame texts -------------------------------------------------------
     def frame_texts(self) -> tuple[score_view.CanvasShot, dict[str, score_view.Box]]:
@@ -126,7 +260,7 @@ class MuseScore:
 
     def _add_frame_text(self, kind: str, text: str) -> None:
         self.log(f"  add {kind}: {text!r}")
-        popup = ui.open_menu("add")
+        popup = ui.open_menu("add", win=self.window)
         sub = ui.open_submenu(popup, "add", "text")
         ui.click_menu_item(sub, "add_text", kind, settle=1.0)
         ui.paste_text(text)
@@ -136,7 +270,7 @@ class MuseScore:
     def _open_transpose(self) -> Win:
         self.focus()
         self.escape()
-        popup = ui.open_menu("tools")
+        popup = ui.open_menu("tools", win=self.window)
         ui.click_menu_item(popup, "tools", "transpose", settle=0.8)
         return ui.wait_dialog("Transpose")
 
@@ -208,13 +342,12 @@ class MuseScore:
         self.escape()
         self.pause(0.5)
         before = score_view.colored_note_pixels(win)
-        popup = ui.open_menu("plugins")
+        popup = ui.open_menu("plugins", win=self.window)
         sub = ui.open_submenu(popup, "plugins", "composing_arranging")
         ui.click_menu_item(sub, "plugins_composing", "easy_colorful_notation", settle=1.0)
         dialog = ui.wait_dialog(layout.PLUGIN_DIALOG["title"])
         self.pause(0.5)
-        if piano_mode:
-            ui.click(ui.at(dialog, layout.PLUGIN_DIALOG["piano_mode"]), settle=0.3)
+        self.set_checkbox(dialog, layout.PLUGIN_DIALOG["piano_mode"], piano_mode, "piano mode")
         ui.click(ui.at(dialog, layout.PLUGIN_DIALOG["run"]), settle=1.0)
 
         # The plugin walks the whole score, so wait for the colour to show up
@@ -235,13 +368,29 @@ class MuseScore:
             )
         self.log(f"    coloured pixels {before} -> {after}")
 
+    def set_checkbox(self, dialog: Win, offset: tuple[int, int], wanted: bool,
+                     label: str) -> None:
+        """Tick or untick a checkbox, reading its state instead of assuming it.
+
+        A ticked box has a dark tick in it and an empty one has nothing at all,
+        which is worth checking rather than assuming, because a plugin dialog
+        can come back up remembering what was ticked the time before.
+        """
+        point = ui.at(dialog, offset)
+        for _ in range(2):
+            ticked = score_view.ink_around(point) > 8
+            if ticked == wanted:
+                return
+            ui.click(point, settle=0.4)
+        raise UiError(f"could not turn {label} {'on' if wanted else 'off'}")
+
     # --- output ------------------------------------------------------------
     def save_as(self, path: pathlib.Path) -> None:
         self.log(f"  save as {path}")
         path.parent.mkdir(parents=True, exist_ok=True)
         self.focus()
         self.escape()
-        popup = ui.open_menu("file")
+        popup = ui.open_menu("file", win=self.window)
         ui.click_menu_item(popup, "file", "save_as", settle=1.0)
 
         # Either the cloud/computer chooser or the file dialog shows up.
@@ -271,7 +420,7 @@ class MuseScore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.focus()
         self.escape()
-        popup = ui.open_menu("file")
+        popup = ui.open_menu("file", win=self.window)
         ui.click_menu_item(popup, "file", "export", settle=1.0)
         dialog = ui.wait_dialog("Export", min_size=(600, 300))
         ui.select_in_dropdown(

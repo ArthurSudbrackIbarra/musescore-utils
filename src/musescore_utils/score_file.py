@@ -23,8 +23,20 @@ RECENT_JSON = pathlib.Path(
     os.path.expandvars(r"%LOCALAPPDATA%\MuseScore\MuseScore4\recent_files.json")
 )
 
-# Frame text kinds we manage, and the <style> they carry in the .mscx.
-FRAME_STYLES = {"title": "title", "subtitle": "subtitle", "composer": "composer", "lyricist": "poet"}
+# Frame text kinds we manage, and the <style> names they carry in the .mscx.
+# MuseScore 4 writes them lowercase, MuseScore 3 capitalised ("Title"), and the
+# lyricist has always been stored as the "poet" style.
+FRAME_STYLES = {
+    "title": ("title",),
+    "subtitle": ("subtitle",),
+    "composer": ("composer",),
+    "lyricist": ("poet", "lyricist"),
+}
+
+# A date anywhere in a text: "20/04/2026", "15-7-26", "1.5.2026".
+DATE_RE = re.compile(r"(?<![0-9])\d{1,2}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}(?![0-9])")
+# A lyricist line that only states the key, e.g. "Tom: A" or "Tom - F#m".
+KEY_LINE_RE = re.compile(r"^\s*tom\s*[:\-]", re.I)
 
 
 @dataclass
@@ -72,15 +84,23 @@ def read_score(path: pathlib.Path) -> ScoreInfo:
             body = re.search(r"<text>(.*?)</text>", block, re.S)
             if not style:
                 continue
-            for kind, mscx_style in FRAME_STYLES.items():
-                if style.group(1) == mscx_style:
+            for kind, mscx_styles in FRAME_STYLES.items():
+                if style.group(1).lower() in mscx_styles:
                     info.present.add(kind)
                     info.counts[kind] = info.counts.get(kind, 0) + 1
                     setattr(info, kind, _strip_markup(body.group(1) if body else ""))
 
-    key = re.search(r"<KeySig>.*?<concertKey>(-?\d+)</concertKey>", xml, re.S)
-    if key:
-        info.fifths = int(key.group(1))
+    # The key signature of the first staff.  MuseScore 4 stores it as
+    # <concertKey> (plus <actualKey> when the instrument transposes, which is
+    # the *written* key and therefore the one we compare against the UI);
+    # MuseScore 3 stored the same number as <accidental>.
+    block = re.search(r"<KeySig>.*?</KeySig>", xml, re.S)
+    if block:
+        for tag in ("actualKey", "concertKey", "accidental"):
+            found = re.search(rf"<{tag}>(-?\d+)</{tag}>", block.group(0))
+            if found:
+                info.fifths = int(found.group(1))
+                break
     return info
 
 
@@ -151,3 +171,22 @@ def resolve_folder(parent: pathlib.Path, wanted: str) -> pathlib.Path:
 def score_name(song: str, prefix: str = "") -> str:
     """Folder / file base name, e.g. "(Composição Coletiva) Deu Samba"."""
     return prefix + title_case(song)
+
+
+def find_date(text: str) -> str:
+    """The first date in a text, verbatim ("... do dia 15/07/2026" -> "15/07/2026")."""
+    found = DATE_RE.search(text or "")
+    return found.group(0).strip() if found else ""
+
+
+def lines_without_key(text: str) -> list[str]:
+    """The lyricist's own lines, dropping any "Tom: ..." line we wrote before.
+
+    The lyricist frame usually names the style of the piece ("Choro", "Maxixe"),
+    which has to survive us appending the key underneath it.
+    """
+    return [
+        line.strip()
+        for line in (text or "").splitlines()
+        if line.strip() and not KEY_LINE_RE.match(line)
+    ]

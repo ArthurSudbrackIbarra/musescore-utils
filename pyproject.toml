@@ -13,6 +13,7 @@ dependencies = [
 
 [project.scripts]
 make-parts = "musescore_utils.cli:main"
+make-parts-batch = "musescore_utils.batch:main"
 
 [build-system]
 requires = ["hatchling"]

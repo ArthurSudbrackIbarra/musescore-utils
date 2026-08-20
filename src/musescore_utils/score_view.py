@@ -62,6 +62,56 @@ def regions_differ(before: np.ndarray, after: np.ndarray, pixels: int = 50) -> b
     return int((np.abs(after - before) > 25).sum()) > pixels
 
 
+# --- accent colour ---------------------------------------------------------
+# MuseScore paints its default button and its ticked checkboxes in one saturated
+# blue; nothing else on a dialog comes close.  That makes "where is the blue
+# block" a reliable stand-in for reading the dialog, which Qt does not expose.
+def window_rgb(win: Win) -> np.ndarray:
+    img = pyautogui.screenshot(region=(win.left, win.top, win.width, win.height))
+    return np.asarray(img.convert("RGB")).astype(np.int16)
+
+
+def accent_mask(rgb: np.ndarray) -> np.ndarray:
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    return (b > 110) & (b - r > 45) & (b - g > 25)
+
+
+def ink_around(point: tuple[int, int], radius: int = 8, threshold: int = 150) -> int:
+    """How many dark pixels sit around a screen point.
+
+    Our plugin dialog is a QML window drawn in the light palette, so its ticked
+    checkbox is a dark tick on white rather than a blue block: an empty box has
+    no dark pixels at all, a ticked one about twenty.
+    """
+    size = 2 * radius + 1
+    img = pyautogui.screenshot(region=(point[0] - radius, point[1] - radius, size, size))
+    gray = np.asarray(img.convert("L")).astype(np.int16)
+    return int((gray < threshold).sum())
+
+
+def accent_button(win: Win) -> tuple[int, int] | None:
+    """Centre of the accent-coloured button on a dialog, if it has one.
+
+    Used for the "this file was last saved in MuseScore 3.x" notice, whose size
+    and contents vary between variants but which always has exactly one blue
+    button.  Thin blue things - a hyperlink, a checkbox tick - are excluded by
+    demanding a block that is both tall and wide.
+    """
+    mask = accent_mask(window_rgb(win))
+    rows = mask.sum(axis=1)
+    bands = [b for b in _runs(rows > 40, max_gap=3) if b[1] - b[0] >= 14]
+    if not bands:
+        return None
+    band = max(bands, key=lambda b: int(rows[b[0] : b[1] + 1].sum()))
+    height = band[1] - band[0] + 1
+    cols = mask[band[0] : band[1] + 1].sum(axis=0)
+    runs = [r for r in _runs(cols > 0.5 * height, max_gap=6) if r[1] - r[0] >= 40]
+    if not runs:
+        return None
+    run = max(runs, key=lambda r: r[1] - r[0])
+    return (win.left + (run[0] + run[1]) // 2, win.top + (band[0] + band[1]) // 2)
+
+
 def canvas_region(win: Win) -> tuple[int, int, int, int]:
     ins = layout.CANVAS_INSETS
     left = win.left + ins["left"]
@@ -118,17 +168,28 @@ def page_top_edge(shot: CanvasShot, page: tuple[int, int]) -> int | None:
 
 
 def frame_border_rows(shot: CanvasShot, page: tuple[int, int], start: int = 0) -> list[int]:
-    """Rows holding the dashed border of a frame (~20-80% mid-grey, no ink)."""
+    """Rows holding the dashed border of a frame.
+
+    What makes a frame border recognisable is that it is *dashed*: mid-grey for
+    roughly half the width of the page, broken into dozens of short dashes.  A
+    staff line drawn at a small zoom is mid-grey too, but nearly solid (a
+    handful of long runs), and a line of text is grey in only a few per cent of
+    the row.  Judging by the dashes rather than by "grey and no ink at all" also
+    survives a composer or lyricist whose letters cross the border.
+    """
     sub = shot.gray[:, page[0] : page[1] + 1]
     pw = sub.shape[1]
-    grayish = ((sub >= GRAY_LO) & (sub <= GRAY_HI)).sum(axis=1)
+    grayish = (sub >= GRAY_LO) & (sub <= GRAY_HI)
     dark = (sub < DARK).sum(axis=1)
     hits = []
     for y in range(start, sub.shape[0]):
-        if 0.20 * pw < grayish[y] < 0.80 * pw and dark[y] < 0.02 * pw:
-            if hits and y - hits[-1] <= 2:  # the border is a couple of px thick
-                continue
-            hits.append(y)
+        if not 0.25 * pw <= grayish[y].sum() <= 0.65 * pw:
+            continue
+        if dark[y] > 0.20 * pw or len(_runs(grayish[y])) < 15:
+            continue
+        if hits and y - hits[-1] <= 2:  # the border is a couple of px thick
+            continue
+        hits.append(y)
     return hits
 
 
@@ -146,24 +207,34 @@ def first_staff_row(shot: CanvasShot, page: tuple[int, int], start: int = 0) -> 
     return None
 
 
-def header_band(shot: CanvasShot, page: tuple[int, int]) -> tuple[int, int]:
-    """Rows between the title frame's dashed borders.
+def header_band(shot: CanvasShot, page: tuple[int, int]) -> tuple[int, int] | None:
+    """Rows between the title frame's dashed borders, or None if there is none.
 
-    Falls back to "everything above the first staff line" when frames are
-    hidden (View > Show frames), which risks catching the tempo marking, so the
-    dashed border is much preferred.
+    Never guesses: a band that reaches too far down would take the clef or the
+    tempo marking for a frame text and edit *that*, so anything unclear is an
+    error the caller has to hear about.
     """
     top_edge = page_top_edge(shot, page)
     start = (top_edge + 2) if top_edge is not None else 0
-    borders = frame_border_rows(shot, page, start=start)
     staff = first_staff_row(shot, page, start=start)
-    if len(borders) >= 2 and (staff is None or borders[1] < staff):
+    borders = [y for y in frame_border_rows(shot, page, start=start)
+               if staff is None or y < staff]
+    if len(borders) >= 2:
         # Composer and lyricist sit *across* the bottom border, so reach a few
         # rows past it - the tempo marking is much further down.
         return (max(borders[0] - 2, 0), borders[1] + 6)
-    if staff is not None:
-        return (start, max(start + 1, staff - 6))
-    raise UiError("could not find the title frame or the first staff line")
+    if staff is None:
+        raise UiError("could not find the first staff line on page 1")
+    # No border found.  Either the score has no title frame at all - and then
+    # there is nothing above the staff but the clef - or frames are hidden and
+    # locating a text would be guesswork.
+    above = shot.gray[start : max(start + 1, staff - 18), page[0] : page[1] + 1]
+    if above.size and float((above < DARK).mean()) > 0.002:
+        raise UiError(
+            "there is text above the first staff but no dashed frame border in "
+            "sight; turn on View > Show frames so the title frame can be found"
+        )
+    return None
 
 
 def text_boxes(shot: CanvasShot, page: tuple[int, int], band: tuple[int, int]) -> list[Box]:
@@ -181,6 +252,8 @@ def text_boxes(shot: CanvasShot, page: tuple[int, int], band: tuple[int, int]) -
         for cx0, cx1 in _runs(rows.any(axis=0), max_gap=12):
             block = rows[:, cx0 : cx1 + 1]
             ys = np.flatnonzero(block.any(axis=1))
+            if cx1 - cx0 < 4 or ys.max() - ys.min() < 3:
+                continue  # a stray speck, not a line of text
             boxes.append(
                 Box(
                     x0=page[0] + cx0,
@@ -247,6 +320,8 @@ def find_frame_texts(win: Win) -> tuple[CanvasShot, dict[str, Box]]:
     shot = ensure_header_visible(win)
     page = page_columns(shot)
     band = header_band(shot, page)
+    if band is None:
+        return shot, {}  # no title frame yet: everything has to be added
     return shot, classify(text_boxes(shot, page, band), page)
 
 

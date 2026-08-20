@@ -65,7 +65,11 @@ def press(*keys: str, settle: float = 0.15) -> None:
 
 
 def paste_text(text: str, replace_all: bool = True, settle: float = 0.35) -> None:
-    """Put ``text`` in the focused editor via the clipboard."""
+    """Put ``text`` in the focused editor via the clipboard.
+
+    A text with newlines in it comes out as several lines - that is how the
+    lyricist gets the style of the piece above the key.
+    """
     pyperclip.copy(text)
     time.sleep(0.12)
     if replace_all:
@@ -184,9 +188,13 @@ def popups(cls_regex: str | None = None) -> list[Win]:
 
 
 # --- menus -----------------------------------------------------------------
-def open_menu(name: str, timeout: float = 5.0) -> Win:
-    """Click a menu-bar item and return its popup window."""
-    win = focus_main()
+def open_menu(name: str, timeout: float = 5.0, win: Win | None = None) -> Win:
+    """Click a menu-bar item and return its popup window.
+
+    ``win`` says *which* score window's menu bar to use; without it the
+    front-most one is taken, which is only safe when there is just one.
+    """
+    win = focus_window(win) if win is not None else focus_main()
     before = {w.hwnd for w in popups()}
     click(at(win, layout.MENUBAR[name]), settle=0.2)
     deadline = time.monotonic() + timeout
