@@ -102,7 +102,7 @@ located on the page and whichever is missing is created through Add ▸ Text.
 | title | `<song> (Bb - Sax Tenor)` — the song name comes from `--song`, else from the score's own title with any such suffix stripped |
 | subtitle | only touched with `--collective` / `--subtitle`. `--collective` writes `Composição Coletiva`, **keeping the date** the old subtitle had: `Composição coletiva da Oficina de Choro do dia 15/07/2026` becomes `Composição Coletiva 15/07/2026` |
 | composer | only touched with `--collective` / `--composer` (`Oficina de Choro`) |
-| lyricist | `Tom: <key>`. Anything already there that is **not** a key statement — the style of the piece, `Choro`, `Maxixe`, a `Forma:` line — is kept, and the key goes on a new line under it. Minor keys and relative pairs carry over; see *What it takes from each score* |
+| lyricist | `Tom: <key>`, in whichever frame text the score keeps that in (the lyricist style, or a plain frame text where a score uses one). Anything already there that is **not** a key statement — the style of the piece, `Choro`, `Maxixe`, a `Forma:` line — is kept, and the key goes on a new line under it. Minor keys and relative pairs carry over; see *What it takes from each score* |
 
 ### How the key is detected
 
@@ -116,6 +116,14 @@ committed: the popup is dismissed with Escape and the dialog cancelled.
 
 This is why the lyricist is written after transposing, not before.
 
+Two things the dialog does not say, though. It reports the key in **concert
+pitch**, so a staff whose instrument transposes - a B flat clarinet, a trumpet,
+a tenor sax, which 11 of the pieces in the library use - is *written* two fifths
+away from what it shows; the score's own `actualKey` gives that offset, and it is
+added on. And any reading can be off, so once the file is saved it is read back
+and **the file has the last word**: if its key signature disagrees with the text,
+the text is corrected and saved again before the PDF is made from it.
+
 ### Requirements
 
 - MuseScore Studio 4.6 at 100 % display scaling, with the score open — if
@@ -125,8 +133,10 @@ This is why the lyricist is written after transposing, not before.
 - the score window maximised (it is re-maximised automatically if MuseScore
   restored it to some other geometry, since every coordinate is an offset from
   the window's own corner)
-- `View ▸ Show frames` on — the dashed frame border is how the title, composer
-  and lyricist texts are found; without it the run stops rather than guess
+- `View ▸ Show frames` — turned on automatically when it is off (a fresh
+  MuseScore session starts that way), because the dashed frame border is how the
+  title, composer and lyricist texts are found; without it the run stops rather
+  than guess
 - [uv](https://docs.astral.sh/uv/); everything else is installed by `uv run`
 
 Check the plan before committing to it — it prints every path, title and

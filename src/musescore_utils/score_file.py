@@ -62,7 +62,13 @@ class ScoreInfo:
     subtitle: str = ""
     composer: str = ""
     lyricist: str = ""
+    #: key signature of the first staff, as the part is *written*
     fifths: int = 0
+    #: how far the written key sits from the concert key, in fifths.  Not zero
+    #: when the staff's instrument transposes - a B flat clarinet part is
+    #: written two fifths above concert pitch - which is exactly the case where
+    #: MuseScore's Transpose dialog and the score disagree about "the key".
+    staff_fifths: int = 0
     present: set[str] = field(default_factory=set)  # which of FRAME_STYLES exist
     counts: dict[str, int] = field(default_factory=dict)  # how many of each
 
@@ -95,7 +101,8 @@ def read_score(path: pathlib.Path) -> ScoreInfo:
 
     vbox = re.search(r"<VBox>.*?</VBox>", xml, re.S)
     if vbox:
-        for block in re.findall(r"<Text>.*?</Text>", vbox.group(0), re.S):
+        blocks = re.findall(r"<Text>.*?</Text>", vbox.group(0), re.S)
+        for block in blocks:
             style = re.search(r"<style>(\w+)</style>", block)
             body = re.search(r"<text>(.*?)</text>", block, re.S)
             if not style:
@@ -105,18 +112,40 @@ def read_score(path: pathlib.Path) -> ScoreInfo:
                     info.present.add(kind)
                     info.counts[kind] = info.counts.get(kind, 0) + 1
                     setattr(info, kind, _strip_markup(body.group(1) if body else ""))
+        if "lyricist" not in info.present:
+            # Some scores keep the style and the key in a plain frame text
+            # instead of the lyricist one.  It sits in the same place and holds
+            # the same thing, so it stands in for the lyricist - and must, or
+            # editing "the lyricist" would land on it and wipe what it says.
+            for block in blocks:
+                style = re.search(r"<style>frame</style>", block, re.I)
+                if not style:
+                    continue
+                body = re.search(r"<text>(.*?)</text>", block, re.S)
+                info.lyricist = _strip_markup(body.group(1) if body else "")
+                info.present.add("lyricist")
+                info.counts["lyricist"] = 1
+                break
 
-    # The key signature of the first staff.  MuseScore 4 stores it as
-    # <concertKey> (plus <actualKey> when the instrument transposes, which is
-    # the *written* key and therefore the one we compare against the UI);
-    # MuseScore 3 stored the same number as <accidental>.
+    # The key signature of the first staff.  MuseScore 4 stores the concert key,
+    # and <actualKey> as well when the staff's instrument transposes - that one
+    # is the key the part is *written* in, which is the one that belongs in the
+    # "Tom:" text.  MuseScore 3 stored the same number as <accidental>.
     block = re.search(r"<KeySig>.*?</KeySig>", xml, re.S)
     if block:
-        for tag in ("actualKey", "concertKey", "accidental"):
-            found = re.search(rf"<{tag}>(-?\d+)</{tag}>", block.group(0))
-            if found:
-                info.fifths = int(found.group(1))
-                break
+        def key_tag(name: str) -> int | None:
+            found = re.search(rf"<{name}>(-?\d+)</{name}>", block.group(0))
+            return int(found.group(1)) if found else None
+
+        concert = key_tag("concertKey")
+        if concert is None:
+            concert = key_tag("accidental")
+        written = key_tag("actualKey")
+        if written is None:
+            written = concert
+        if written is not None:
+            info.fifths = written
+            info.staff_fifths = written - (concert if concert is not None else written)
     return info
 
 

@@ -302,7 +302,34 @@ class MuseScore:
     # --- frame texts -------------------------------------------------------
     def frame_texts(self) -> tuple[score_view.CanvasShot, dict[str, score_view.Box]]:
         """Which of title/subtitle/composer/lyricist are on page 1, and where."""
-        return score_view.find_frame_texts(self.focus())
+        try:
+            return score_view.find_frame_texts(self.focus())
+        except score_view.FramesHidden:
+            # Without the dashed border there is no telling a title from a tempo
+            # marking, so turn the border on and look again.
+            if not self.show_frames():
+                raise
+            return score_view.find_frame_texts(self.focus())
+
+    def show_frames(self) -> bool:
+        """Turn on View > Show > Frames, unless it is on already.
+
+        A MuseScore session that was just started has it off, and the dashed
+        frame border is how every frame text here is found.  The tick beside the
+        menu item says whether it is on, so this never turns it back off.
+        """
+        popup = ui.open_menu("view", win=self.window)
+        sub = ui.open_submenu(popup, "view", "show")
+        point = ui.menu_item_point(sub, "view_show", "frames")
+        ui.park_pointer(sub)
+        if score_view.light_around((sub.left + layout.MENU_TICK_DX, point[1])) > 12:
+            ui.escape_menus()
+            return False  # already on; something else is wrong
+        self.log("  turning on View > Show > Frames")
+        ui.click(point, settle=0.8)
+        ui.escape_menus()
+        self.pause(0.5)
+        return True
 
     def set_frame_text(self, kind: str, text: str) -> None:
         """Replace the text if the score already has one, otherwise add it."""
@@ -335,12 +362,21 @@ class MuseScore:
         raise UiError(f"could not start editing the {kind} at {point}")
 
     def _add_frame_text(self, kind: str, text: str) -> None:
+        """Create a frame text through Add > Text, and check it took.
+
+        The menu item can be ignored - and then the paste goes to the score
+        instead, leaving the old text in place and the pass carrying on as if
+        all were well.  So the page is looked at again afterwards.
+        """
         self.log(f"  add {kind}: {text!r}")
         popup = ui.open_menu("add", win=self.window)
         sub = ui.open_submenu(popup, "add", "text")
         ui.click_menu_item(sub, "add_text", kind, settle=1.0)
+        self.pause(0.5)  # the new text has to be in edit mode before pasting
         ui.paste_text(text)
         self.escape()
+        if kind not in self.frame_texts()[1]:
+            raise UiError(f"Add > Text > {kind} did not put anything on the page")
 
     # --- score operations --------------------------------------------------
     def _open_transpose(self) -> Win:
@@ -492,6 +528,20 @@ class MuseScore:
         self._confirm_overwrite(native)
         self.wait_title(path.stem, timeout=60.0)
         self._wait_for_file(path, after=stamp)
+
+    def save(self, path: pathlib.Path) -> None:
+        """Save the document where it already lives (File > Save).
+
+        Only for a document that has been saved once already - which after
+        save_as it has - so no file dialog comes up.
+        """
+        self.log(f"  save {path.name}")
+        self.focus()
+        self.escape()
+        stamp = time.time()
+        popup = ui.open_menu("file", win=self.window)
+        ui.click_menu_item(popup, "file", "save", settle=1.0)
+        self._wait_for_file(path, after=stamp, timeout=60.0)
 
     def export_pdf(self, path: pathlib.Path) -> None:
         self.log(f"  export {path.name}")

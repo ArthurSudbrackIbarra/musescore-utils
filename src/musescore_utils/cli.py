@@ -73,7 +73,9 @@ class VersionPlan:
     mscz: pathlib.Path
     pdf: pathlib.Path
     piano_mode: bool = False
-    #: filled in during the run, read off MuseScore's Transpose dialog
+    #: what the Transpose dialog said, in the concert pitch it reports
+    ui_fifths: int | None = None
+    #: the key this version is written in; the saved file has the last word
     fifths: int | None = None
     tom: str = ""
     lyricist: str = ""
@@ -270,14 +272,44 @@ def run_pass(ms: MuseScore, plan: VersionPlan, job: Job, *, first: bool) -> None
             ms.set_frame_text("composer", job.composer)
     if plan.transposition:
         ms.transpose(plan.transposition)
-    # Read the key *after* transposing: that is the key this part is written in.
-    plan.fifths = ms.read_key_fifths()
-    plan.tom = key_name(plan.fifths, minor=job.minor)
-    plan.lyricist = "\n".join(job.keep_lines + [TOM_PREFIX + plan.tom])
+    # Read the key *after* transposing.  The dialog reports the concert key, so
+    # a staff whose instrument transposes needs shifting to get the key the part
+    # is really written in.
+    plan.ui_fifths = ms.read_key_fifths()
+    plan.fifths = plan.ui_fifths + job.info.staff_fifths
+    if job.info.staff_fifths:
+        ms.log(f"    the staff transposes ({job.info.staff_fifths:+d} fifths), so it is "
+               f"written in {key_name(plan.fifths, job.minor)}, not "
+               f"{key_name(plan.ui_fifths, job.minor)}")
+    plan.tom = job.tom_for(plan.fifths)
+    plan.lyricist = job.lyricist_for(plan.fifths)
     ms.set_frame_text("lyricist", plan.lyricist)
     ms.run_plugin(piano_mode=plan.piano_mode)
     ms.save_as(plan.mscz)
+    settle_key(ms, plan, job)
     ms.export_pdf(plan.pdf)
+
+
+def settle_key(ms: MuseScore, plan: VersionPlan, job: Job) -> None:
+    """Let the saved file settle what key this version is really in.
+
+    The score itself is the only place the key can be read without doubt: the
+    Transpose dialog reports concert pitch, and any reading that is off leaves
+    the wrong key in the text while the notes are perfectly right.  So the file
+    MuseScore just wrote has the last word, and when it disagrees the text is
+    corrected and saved again - before the PDF is made from it.
+    """
+    saved = read_score(plan.mscz).fifths
+    if saved == plan.fifths:
+        return
+    ms.log(f"  ! the saved score is in {key_name(saved, job.minor)} ({saved:+d}), not "
+           f"{key_name(plan.fifths or 0, job.minor)} ({plan.fifths or 0:+d}) as read off "
+           f"the dialog; correcting the key text")
+    plan.fifths = saved
+    plan.tom = job.tom_for(saved)
+    plan.lyricist = job.lyricist_for(saved)
+    ms.set_frame_text("lyricist", plan.lyricist)
+    ms.save(plan.mscz)
 
 
 def _flat(text: str) -> str:
@@ -307,7 +339,7 @@ def verify(plan: VersionPlan, job: Job) -> list[str]:
     if plan.fifths is not None and saved.fifths != plan.fifths:
         problems.append(
             f"key signature is {key_name(saved.fifths)} ({saved.fifths:+d}) but the "
-            f"Transpose dialog read {key_name(plan.fifths)} ({plan.fifths:+d})"
+            f"key text says {key_name(plan.fifths)} ({plan.fifths:+d})"
         )
     if plan.fifths != plan.predicted_fifths:
         problems.append(

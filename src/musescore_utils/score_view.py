@@ -28,6 +28,10 @@ GRAY_LO, GRAY_HI = 140, 225  # dashed frame border
 WHITE = 240  # paper
 
 
+class FramesHidden(UiError):
+    """View > Show > Frames is off, so the title frame cannot be located."""
+
+
 @dataclass(frozen=True)
 class Box:
     x0: int
@@ -92,6 +96,18 @@ def accent_around(point: tuple[int, int], radius: int = 12) -> int:
     size = 2 * radius + 1
     img = pyautogui.screenshot(region=(point[0] - radius, point[1] - radius, size, size))
     return int(accent_mask(np.asarray(img.convert("RGB")).astype(np.int16)).sum())
+
+
+def light_around(point: tuple[int, int], radius: int = 7, threshold: int = 150) -> int:
+    """How many light pixels sit around a screen point.
+
+    Menus are dark and their tick marks light, so this reads whether a menu
+    toggle is already on.
+    """
+    size = 2 * radius + 1
+    img = pyautogui.screenshot(region=(point[0] - radius, point[1] - radius, size, size))
+    gray = np.asarray(img.convert("L")).astype(np.int16)
+    return int((gray > threshold).sum())
 
 
 def ink_around(point: tuple[int, int], radius: int = 8, threshold: int = 150) -> int:
@@ -248,9 +264,8 @@ def header_band(shot: CanvasShot, page: tuple[int, int]) -> tuple[int, int] | No
     # locating a text would be guesswork.
     above = shot.gray[start : max(start + 1, staff - 18), page[0] : page[1] + 1]
     if above.size and float((above < DARK).mean()) > 0.002:
-        raise UiError(
-            "there is text above the first staff but no dashed frame border in "
-            "sight; turn on View > Show frames so the title frame can be found"
+        raise FramesHidden(
+            "there is text above the first staff but no dashed frame border in sight"
         )
     return None
 

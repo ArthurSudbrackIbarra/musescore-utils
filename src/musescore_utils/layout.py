@@ -40,10 +40,16 @@ CANVAS_INSETS = {"left": 308, "top": 145, "right": 8, "bottom": 40}
 # horizontal offset is not listed: any x inside the popup selects the row, so
 # MENU_ITEM_DX is used for all of them.
 MENU_ITEM_DX = 60
+# Where a menu item's tick mark sits, for reading whether a toggle is on.
+MENU_TICK_DX = 28
 
 MENUS = {
-    "file": {"save_as": 182, "export": 343, "open": 53, "close": 117},
+    "file": {"save": 150, "save_as": 182, "export": 343, "open": 53, "close": 117},
     "add": {"text": 182},
+    "view": {"show": 534},
+    # View > Show, whose "Frames" is what draws the dashed border that frame
+    # texts are located by.  A fresh MuseScore session starts with it off.
+    "view_show": {"invisible": 18, "formatting": 51, "frames": 84, "page_margins": 117},
     "add_text": {"title": 21, "subtitle": 53, "composer": 85, "lyricist": 117},
     "tools": {"transpose": 21},
     "plugins": {"composing_arranging": 85},
