@@ -130,7 +130,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     jobs, skipped = build_jobs(args)
-    run_dir = cli.run_dir_for(args)
 
     print(f"\n{len(jobs)} score(s) under {args.folder.resolve()}, all read as "
           f"{args.source_key} instrument parts\n")
@@ -144,8 +143,6 @@ def main(argv: list[str] | None = None) -> int:
     if stray:
         print(f"\n  !! some of these sit under {', '.join(stray)} yet will all be read "
               f"as {args.source_key} parts - is that the folder you meant?")
-    if run_dir is not None:
-        print(f"\n  Copies of everything produced go to {run_dir}")
     print()
 
     if not jobs:
@@ -170,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{n}/{len(jobs)}] {job.source.name}")
             try:
                 ms.open_score(job.source)
-                cli.run_job(ms, job, base_dir=args.base_dir, run_dir=run_dir)
+                cli.run_job(ms, job)
                 done.append(job)
                 consecutive = 0
                 print(f"  done in {time.monotonic() - started:.0f}s\n")
@@ -196,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         ui.restore_clipboard(clipboard)
 
-    cli.summarize(done, run_dir)
+    cli.summarize(done)
     if failures:
         print(f"\n  {len(failures)} score(s) failed:")
         for job, why in failures:

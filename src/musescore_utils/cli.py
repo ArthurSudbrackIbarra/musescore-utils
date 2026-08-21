@@ -5,21 +5,18 @@ that were never saved - is retitled, transposed, recoloured and saved under each
 key in turn, so every version carries the same content.  Nothing is ever
 re-opened and the file it came from is never written to.
 
-The per-document work (build a Job, run it, verify it, copy what came out) lives
-in functions here so that make-parts-batch can drive the same routine over a
-whole folder; see batch.py.
+The per-document work (build a Job, run it, verify what came out) lives in
+functions here so that make-parts-batch can drive the same routine over a whole
+folder; see batch.py.  Finding what a run produced is collect.py's job.
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import pathlib
-import shutil
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
 
 from . import layout, score_file, ui, win32
 from .app import MuseScore
@@ -33,6 +30,7 @@ from .music import (
     transposition_between,
 )
 from .score_file import (
+    DEFAULT_BASE_DIR,
     ScoreInfo,
     find_date,
     named_collective,
@@ -44,14 +42,6 @@ from .score_file import (
     strip_name_prefixes,
 )
 from .ui import UiError
-
-DEFAULT_BASE_DIR = pathlib.Path(
-    r"C:\Users\hipop\OneDrive\Documentos\Partituras\Oficina de Choro"
-)
-# Everything a run produces is also copied here, into a folder named after the
-# moment the run started, so that what is *new* can be found (and uploaded)
-# without hunting through the library.
-DEFAULT_RUNS_DIR = pathlib.Path(os.path.expanduser("~")) / "Documents" / "musescore-utils runs"
 
 # What --collective stamps on a collectively composed piece.
 COLLECTIVE_COMPOSER = "Oficina de Choro"
@@ -79,7 +69,6 @@ class VersionPlan:
     fifths: int | None = None
     tom: str = ""
     lyricist: str = ""
-    copies: list[pathlib.Path] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
 
@@ -349,46 +338,22 @@ def verify(plan: VersionPlan, job: Job) -> list[str]:
     return problems
 
 
-def copy_outputs(plan: VersionPlan, base_dir: pathlib.Path,
-                 run_dir: pathlib.Path | None) -> list[pathlib.Path]:
-    """Copy this version's files into the run folder, keeping the key/score tree."""
-    if run_dir is None:
-        return []
-    out: list[pathlib.Path] = []
-    for src in (plan.mscz, plan.pdf):
-        if not src.exists():
-            continue
-        try:
-            relative = src.relative_to(base_dir)
-        except ValueError:
-            relative = pathlib.Path(src.name)
-        dst = run_dir / relative
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        out.append(dst)
-    return out
-
-
-def run_job(ms: MuseScore, job: Job, *, base_dir: pathlib.Path,
-            run_dir: pathlib.Path | None) -> None:
+def run_job(ms: MuseScore, job: Job) -> None:
     """Run every pass of one document.  Raises if a step fails."""
     for n, plan in enumerate(job.plans):
         started = time.monotonic()
         run_pass(ms, plan, job, first=n == 0)
         plan.problems = verify(plan, job)
-        plan.copies = copy_outputs(plan, base_dir, run_dir)
         status = "ok" if not plan.problems else "PROBLEMS"
         print(f"  {status} in {time.monotonic() - started:.0f}s\n")
 
 
-def summarize(jobs: list[Job], run_dir: pathlib.Path | None) -> None:
+def summarize(jobs: list[Job]) -> None:
     print("Summary")
-    copied = 0
     for job in jobs:
         if len(jobs) > 1:
             print(f"  {job.name}")
         for plan in job.plans:
-            copied += len(plan.copies)
             pad = "    " if len(jobs) > 1 else "  "
             if plan.problems:
                 print(f"{pad}[{plan.key}] PROBLEMS in {plan.mscz.parent}")
@@ -397,8 +362,9 @@ def summarize(jobs: list[Job], run_dir: pathlib.Path | None) -> None:
             else:
                 print(f"{pad}[{plan.key}] {plan.mscz.parent}  (.mscz + .pdf, "
                       f"Tom: {plan.tom}{', piano mode' if plan.piano_mode else ''})")
-    if run_dir is not None:
-        print(f"\n  {copied} file(s) copied to {run_dir}")
+    if jobs:
+        print("\n  collect-parts 1h gathers everything just made into one folder"
+              "\n  per key, ready to select and upload")
 
 
 # --- cli --------------------------------------------------------------------
@@ -432,11 +398,6 @@ def add_common_args(p: argparse.ArgumentParser) -> None:
                    help="write every Tom: text as a minor key (A -> F#m); by "
                         "default that is taken from what the score's own Tom: line said")
     p.add_argument("--base-dir", type=pathlib.Path, default=DEFAULT_BASE_DIR)
-    p.add_argument("--run-dir", type=pathlib.Path,
-                   help="copy everything produced here (default: a new timestamped "
-                        f"folder under {DEFAULT_RUNS_DIR})")
-    p.add_argument("--no-run-dir", action="store_true",
-                   help="do not copy the output anywhere else")
     p.add_argument("--piano-mode", action="store_true",
                    help="tick the plugin's piano mode for every key, not just "
                         f"{'/'.join(PIANO_MODE_KEYS)}")
@@ -457,14 +418,6 @@ def check_targets(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     unknown = [t for t in args.targets if t not in KEYS]
     if unknown:
         p.error(f"unknown target key(s): {', '.join(unknown)}")
-
-
-def run_dir_for(args: argparse.Namespace) -> pathlib.Path | None:
-    if args.no_run_dir:
-        return None
-    if args.run_dir:
-        return args.run_dir
-    return DEFAULT_RUNS_DIR / datetime.now().strftime("%Y-%m-%d %H-%M-%S")
 
 
 def diagnostics(args: argparse.Namespace) -> bool:
@@ -551,13 +504,10 @@ def main(argv: list[str] | None = None) -> int:
         print("error: no target keys left to produce", file=sys.stderr)
         return 2
 
-    run_dir = run_dir_for(args)
     print()
     print(describe_job(job))
     print("\n  The score in MuseScore is edited in place and saved under each key -")
     print("  unsaved manual edits are kept and reach all versions.")
-    if run_dir is not None:
-        print(f"  Copies of everything produced go to {run_dir}")
     print()
 
     if args.dry_run:
@@ -570,7 +520,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ms.ensure_running()
         ms.bind_active()
-        run_job(ms, job, base_dir=args.base_dir, run_dir=run_dir)
+        run_job(ms, job)
     except (UiError, TimeoutError) as exc:
         print(f"\nerror: {exc}", file=sys.stderr)
         print("The score is still open with the edits made so far; undo what you "
@@ -579,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         ui.restore_clipboard(clipboard)
 
-    summarize([job], run_dir)
+    summarize([job])
     return 1 if job.problems else 0
 
 

@@ -16,6 +16,11 @@ import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 
+# Where the parts are filed, by key and then by score.
+DEFAULT_BASE_DIR = pathlib.Path(
+    r"C:\Users\hipop\OneDrive\Documentos\Partituras\Oficina de Choro"
+)
+
 SESSION_JSON = pathlib.Path(
     os.path.expandvars(r"%LOCALAPPDATA%\MuseScore\MuseScore4\session\session.json")
 )
@@ -192,7 +197,7 @@ def title_case(name: str) -> str:
     )
 
 
-def _norm(name: str) -> str:
+def fold_name(name: str) -> str:
     """Fold case, accents and repeated spaces, for matching existing folders."""
     flat = unicodedata.normalize("NFKD", name)
     flat = "".join(c for c in flat if not unicodedata.combining(c))
@@ -206,9 +211,9 @@ def resolve_folder(parent: pathlib.Path, wanted: str) -> pathlib.Path:
     double space; matching loosely avoids creating a near-duplicate next to it.
     """
     if parent.is_dir():
-        target = _norm(wanted)
+        target = fold_name(wanted)
         for child in sorted(parent.iterdir()):
-            if child.is_dir() and _norm(child.name) == target:
+            if child.is_dir() and fold_name(child.name) == target:
                 return child
     return parent / wanted
 
@@ -273,7 +278,7 @@ def named_collective(*names: str) -> bool:
     Lets a score already filed as a collective one keep that name when another
     key is generated from it, without having to say so on the command line.
     """
-    return any(COLLECTIVE_IN_NAME_RE.search(_norm(name)) for name in names if name)
+    return any(COLLECTIVE_IN_NAME_RE.search(fold_name(name)) for name in names if name)
 
 
 def part_base_name(stem: str) -> str:

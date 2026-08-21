@@ -10,6 +10,8 @@ in the Oficina de Choro folders.
   in the right folder).
 - **`make-parts-batch`** – the same thing for **every score in a folder**, opened
   one after another. This is the one for restyling a pile of old scores.
+- **`collect-parts`** – gathers the files made in the last hour (or day, or
+  whatever window you give it) into one folder per key, ready to upload.
 
 ---
 
@@ -232,18 +234,8 @@ Case; an existing folder is reused when its name only differs in case, accents o
 repeated spaces, so `(Composição Coletiva)  Insatisfeita` does not get a twin.
 Override the whole thing with `--score-name`.
 
-**Everything produced is also copied to a fresh run folder**, named after the
-moment the run started:
-
-```
-%USERPROFILE%\Documents\musescore-utils runs\2026-08-20 00-48-31\
-  Dó\Deu Samba\(C) Deu Samba.mscz + .pdf
-  Si Bemol\…
-```
-
-That is the "what did this run make" pile — the key/score folders are kept, so it
-can be dragged into Google Drive as it is. `--run-dir <path>` puts it somewhere
-specific, `--no-run-dir` turns the copying off.
+Nothing else is written. To gather up what a run produced, see
+[`collect-parts`](#5-collect-parts--what-was-just-made) below.
 
 ### Transposition and keys
 
@@ -264,9 +256,62 @@ library (Ao Léu: `D` / `E` / `B`).
 
 ---
 
-## 5. Options
+## 5. `collect-parts` — what was just made
 
-Both commands take these:
+The library is filed by key and by score, which is the right place for the files
+and a poor place to answer "what do I still have to upload?". This walks it for
+`.mscz` and `.pdf` files touched inside a time window and copies them into one
+fresh folder, **flat, one sub-folder per key**:
+
+```bash
+uv run collect-parts 1h
+```
+
+```
+%USERPROFILE%\Documents\musescore-utils uploads\2026-08-21 20-42-36 (last 1h)\
+  C\    (C) Deu Samba.mscz    (C) Deu Samba.pdf    (C) Os Boêmios.mscz    …
+  Bb\   (Bb) Deu Samba.mscz   (Bb) Deu Samba.pdf   …
+  Eb\   (Eb) Deu Samba.mscz   (Eb) Deu Samba.pdf   …
+```
+
+One key per folder and no nesting, so Ctrl+A inside `C\` selects exactly the C
+parts to drop into Drive. Windows the argument accepts:
+
+| Window | Means |
+| --- | --- |
+| `1h` (default), `90m`, `2d`, `1w` | the last that much |
+| `1h30m`, `2d6h` | the units add up |
+| `6` | a bare number is hours |
+| `today`, `yesterday` | since midnight / since yesterday midnight |
+| `2026-08-21 09:00`, `09:00`, `2026-08-21` | since that moment |
+| `all` | the whole library, however old |
+
+Which key a file belongs to comes from its name (`(Bb) …`) and, for a file
+without that prefix, from the key folder it sits under (`Si Bemol` → `Bb`).
+Anything with neither goes to `Outros`. Two scores of the same name land as
+`Name.mscz` and `Name (2).mscz` rather than on top of each other, and the run
+says which ones it renamed.
+
+Only the **modification** time is looked at. A file that was just created has a
+fresh one too, while the creation time Windows reports says when *this machine*
+got the file — OneDrive resets that on every re-download, which would make old
+scores look new.
+
+| Option | Purpose |
+| --- | --- |
+| `--dry-run` | list what would be copied and stop |
+| `--open` | open the folder in Explorer when it is done |
+| `--base-dir <path>` | search somewhere other than `…\Partituras\Oficina de Choro` |
+| `--out <path>` | make the collection folder somewhere else |
+
+It exits 1 when the window turned up nothing, so a script can tell.
+
+---
+
+## 6. Options
+
+Both of the `make-parts` commands take these (`collect-parts` has its own,
+listed with it above):
 
 | Option | Purpose |
 | --- | --- |
@@ -275,7 +320,6 @@ Both commands take these:
 | `--targets Bb,Eb` | only build some keys (default `C,Bb,Eb`) |
 | `--minor` | write every `Tom:` as a minor key (`A` → `F#m`); by default that follows what the score's own key line said |
 | `--base-dir <path>` | somewhere other than `…\Partituras\Oficina de Choro` |
-| `--run-dir <path>` / `--no-run-dir` | where the copies of this run go / do not copy |
 | `--piano-mode` / `--no-piano-mode` | piano mode for *every* key / for none, instead of just the C part |
 | `--settle 1.5` | multiply every UI wait, for when MuseScore is being slow |
 | `--dry-run`, `-y/--yes` | print the plan and stop / skip the confirmation |
@@ -288,7 +332,7 @@ Both commands take these:
 
 ---
 
-## 6. Safety
+## 7. Safety
 
 - The file a score came from is **never written to**: Save As moves the open
   document to the new path, so the original keeps whatever it had.
@@ -300,7 +344,7 @@ Both commands take these:
   `make-parts` the score stays open with the edits made so far, so Ctrl+Z is
   enough to back out.
 
-## 7. Calibration
+## 8. Calibration
 
 Menu items and dialog controls are stored as offsets **inside their own window**
 (`src/musescore_utils/layout.py`), and every window is located at run time
@@ -323,12 +367,13 @@ over the defaults at startup, no code change needed.
 
 Measured against MuseScore Studio 4.6.5 on Windows 11, 1920×1080 at 100 %.
 
-## 8. Layout of the code
+## 9. Layout of the code
 
 | file | job |
 | --- | --- |
-| `cli.py` | the plan for one document, running its passes, verifying, copying |
+| `cli.py` | the plan for one document, running its passes, verifying |
 | `batch.py` | scanning a folder and driving `cli` over every score in it |
+| `collect.py` | finding the files a run touched and copying them out by key |
 | `app.py` | one method per step of the manual routine |
 | `ui.py` | clicks, menus, dropdowns, dialogs, clipboard-based typing |
 | `score_view.py` | reads the canvas pixels: page, title frame, text positions |
