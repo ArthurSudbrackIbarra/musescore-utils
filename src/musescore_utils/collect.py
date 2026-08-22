@@ -218,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     found = find_recent(root, cutoff,
                         skip=out_parent if out_parent.is_relative_to(root) else None)
     if not found:
-        print(f"  nothing changed in the {label}\n")
+        print(f"  nothing changed in that window ({label})\n")
         return 1
     report(found)
 

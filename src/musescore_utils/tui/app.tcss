@@ -1,0 +1,241 @@
+/* musescore-utils: a form on the left, what is happening on the right. */
+
+Screen {
+    background: $background;
+}
+
+/* --- the strip under the header ----------------------------------------- */
+#status {
+    height: 1;
+    padding: 0 1;
+    background: $surface;
+}
+
+#status Label {
+    height: 1;
+}
+
+#ms-state {
+    width: auto;
+}
+
+#ms-score {
+    width: 1fr;
+    margin-left: 2;
+}
+
+#lib {
+    width: auto;
+}
+
+/* --- the two columns ---------------------------------------------------- */
+#body {
+    height: 1fr;
+    padding: 1 1 0 1;
+}
+
+#tabs {
+    width: 58;
+    border: round $primary 40%;
+    border-title-color: $primary;
+    border-title-style: bold;
+    padding: 0 1 1 1;
+}
+
+#tabs Tabs {
+    background: transparent;
+}
+
+#output {
+    width: 1fr;
+    margin-left: 1;
+    border: round $primary 40%;
+    border-title-color: $primary;
+    border-title-style: bold;
+    padding: 0 1;
+}
+
+#log {
+    height: 1fr;
+    background: transparent;
+    scrollbar-size-vertical: 1;
+}
+
+#runbar {
+    height: 1;
+    margin-top: 1;
+}
+
+#step {
+    width: 1fr;
+    color: $text-muted;
+}
+
+#progress {
+    width: 40;
+}
+
+/* --- forms -------------------------------------------------------------- */
+ActionPanel {
+    height: 1fr;
+    scrollbar-size-vertical: 1;
+}
+
+.blurb {
+    color: $text-muted;
+    margin-bottom: 1;
+}
+
+.field {
+    height: auto;
+    margin-bottom: 1;
+}
+
+.field-label {
+    width: 1fr;
+    color: $primary;
+    text-style: bold;
+}
+
+.field-hint {
+    width: 1fr;
+    height: auto;
+    color: $text-muted;
+}
+
+.keys, .targets {
+    height: auto;
+    max-height: 8;
+    padding: 0;
+    border: none;
+    background: transparent;
+}
+
+.keys:focus, .targets:focus {
+    border: none;
+    background: $panel;
+}
+
+Checkbox {
+    height: auto;
+    border: none;
+    background: transparent;
+    padding: 0;
+}
+
+Checkbox:focus {
+    border: none;
+    background: $panel;
+}
+
+Input {
+    background: $panel;
+    border: none;
+    height: 1;
+    padding: 0 1;
+}
+
+Input:focus {
+    border: none;
+    background: $surface;
+}
+
+Select {
+    height: 1;
+    border: none;
+}
+
+SelectCurrent {
+    border: none;
+    background: $panel;
+}
+
+Collapsible {
+    border: none;
+    background: transparent;
+    padding: 0;
+    margin-bottom: 1;
+}
+
+CollapsibleTitle {
+    color: $accent;
+    text-style: bold;
+}
+
+.chips {
+    height: 1;
+    margin-bottom: 1;
+}
+
+#found {
+    margin-bottom: 1;
+}
+
+.chip {
+    margin-right: 1;
+    min-width: 6;
+    background: $panel;
+    color: $text-muted;
+}
+
+.chip:hover {
+    background: $primary 40%;
+    color: $foreground;
+}
+
+.actions {
+    height: auto;
+    margin-top: 1;
+}
+
+.actions Button {
+    margin-right: 2;
+}
+
+/* --- modals ------------------------------------------------------------- */
+ConfirmRun, HelpScreen {
+    align: center middle;
+}
+
+#dialog {
+    width: 76;
+    height: auto;
+    padding: 1 2;
+    background: $surface;
+    border: round $primary;
+}
+
+#dialog-title {
+    color: $primary;
+    text-style: bold;
+}
+
+#dialog-question {
+    margin: 1 0;
+}
+
+#dialog-warning {
+    color: $warning;
+    margin-bottom: 1;
+}
+
+#dialog-buttons {
+    height: auto;
+    align-horizontal: right;
+}
+
+#dialog-buttons Button {
+    margin-left: 2;
+}
+
+#help {
+    width: 88;
+    max-height: 90%;
+    padding: 1 2;
+    background: $surface;
+    border: round $accent;
+}
+
+#help Button {
+    margin-top: 1;
+}

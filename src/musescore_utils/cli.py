@@ -338,14 +338,21 @@ def verify(plan: VersionPlan, job: Job) -> list[str]:
     return problems
 
 
-def run_job(ms: MuseScore, job: Job) -> None:
-    """Run every pass of one document.  Raises if a step fails."""
+def run_job(ms: MuseScore, job: Job, log=print, on_pass=None) -> None:
+    """Run every pass of one document.  Raises if a step fails.
+
+    ``log`` takes the progress lines, so the terminal is not the only place they
+    can go; the steps themselves report through ``ms.log``.  ``on_pass`` is told
+    which version is starting, for a caller drawing a progress bar.
+    """
     for n, plan in enumerate(job.plans):
         started = time.monotonic()
+        if on_pass is not None:
+            on_pass(n, len(job.plans), plan)
         run_pass(ms, plan, job, first=n == 0)
         plan.problems = verify(plan, job)
         status = "ok" if not plan.problems else "PROBLEMS"
-        print(f"  {status} in {time.monotonic() - started:.0f}s\n")
+        log(f"  {status} in {time.monotonic() - started:.0f}s\n")
 
 
 def summarize(jobs: list[Job]) -> None:

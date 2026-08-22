@@ -12,6 +12,8 @@ in the Oficina de Choro folders.
   one after another. This is the one for restyling a pile of old scores.
 - **`collect-parts`** – gathers the files made in the last hour (or day, or
   whatever window you give it) into one folder per key, ready to upload.
+- **`musescore-tui`** – all three of those on one screen, in the terminal or in
+  a browser. The nicest way in.
 
 ---
 
@@ -49,7 +51,70 @@ Plugins ▸ Composing/arranging tools (it is enabled on this machine, in
 
 ---
 
-## 2. `make-parts` — one open score
+## 2. `musescore-tui` — everything on one screen
+
+```bash
+uv run musescore-tui
+```
+
+A [Textual](https://github.com/Textualize/textual) interface over the three
+commands below. Pick what to do on the left, **Preview** to see exactly what
+would happen, **Run** to do it, and watch it happen on the right:
+
+```
+ ○ MuseScore not running   it will be started when a run needs it      …\Oficina de Choro
+ ╭─ what to do ───────────────────────╮ ╭─ plan and log ─────────────────────────────────╮
+ │  Open score  Folder  Collect       │ │ Folder - Si Bemol                              │
+ │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │ │ #  Score          Key     Parts                │
+ │ Folder                             │ │ 1  Cascatinha     Eb (-3) C                    │
+ │  …\Oficina de Choro\Si Bemol       │ │ 2  Cheguei        C (+0)  C                    │
+ │   Dó    Si Bemol    Mi Bemol       │ │ 3  Cochichando    Cm (-3) C                    │
+ │ 14 score(s) in there               │ │                                                │
+ │ Written for                        │ │ [1/14] (Bb) Cascatinha.mscz                    │
+ │ ▐●▌ C - Flauta                     │ │ edit title: 'Cascatinha (C - Flauta)'          │
+ │ ▐ ▌ Bb - Sax Tenor                 │ │ transpose Major second down (-2 semitones)     │
+ │ ▐ ▌ Eb - Sax Alto                  │ │ key on screen: index=5 -> -2 fifths            │
+ │ Targets                            │ │ edit lyricist: 'Tom: F'                        │
+ │ ▐X▌ C - Flauta                     │ │   ok in 44s                                    │
+ │ ▐ ▌ Bb - Sax Tenor                 │ │                                                │
+ │ ▐ ▌ Eb - Sax Alto                  │ │ score 2 of 14: Cheguei ▐▉▉▉▉▉▏         ▏ 14%   │
+ ╰────────────────────────────────────╯ ╰────────────────────────────────────────────────╯
+  p Preview   r Run   s Stop   ^l Clear log   f1 Help   q Quit
+```
+
+- The three tabs are the three commands, with every flag they take as a field —
+  `--collective`, `--targets`, `--minor`, piano mode, the library, the UI-wait
+  multiplier, all of it. Nothing new happens here that the commands cannot do.
+- **Preview** builds the very same plan `--dry-run` prints, and refuses in the
+  same places: no score open, a folder that is not there, a window that parses
+  to nothing.
+- **Run** asks once, counts down from three, and then drives MuseScore on a
+  worker thread — so the log, the progress bar and its ETA keep moving while the
+  clicking happens.
+- **Stop** (`s`) lets the score in hand finish and goes no further, so nothing
+  is left half-written. To abort *now*, slam the pointer into a screen corner:
+  pyautogui's failsafe stops the run where it stands and the TUI says so.
+- While a run is going, `q` and `r` are switched off. A stray keystroke that
+  lands on the terminal instead of MuseScore cannot close the app or start a
+  second run on top of the first.
+- The strip under the header says whether MuseScore is up and which score it has
+  open, refreshed every couple of seconds.
+- Keys: `p` preview · `r` run · `s` stop · `1` `2` `3` tabs · `ctrl+l` clear the
+  log · `f1` help · `ctrl+p` the command palette, where the themes live.
+
+### In a browser
+
+```bash
+uv sync --extra web
+uv run musescore-tui --web
+```
+
+Then open `http://localhost:8000`. The browser is only the screen: the app, and
+the MuseScore it drives, still run on this machine.
+
+---
+
+## 3. `make-parts` — one open score
 
 ```bash
 uv run make-parts --source-key C --collective
@@ -153,7 +218,7 @@ off until it finishes**. Slam the pointer into a screen corner to abort.
 
 ---
 
-## 3. `make-parts-batch` — a whole folder
+## 4. `make-parts-batch` — a whole folder
 
 ```bash
 uv run make-parts-batch "…\Partituras\Oficina de Choro\Si Bemol" --source-key Bb --targets C
@@ -218,7 +283,7 @@ old `<style>Title</style>` spelling and `<accidental>` key signatures included.
 
 ---
 
-## 4. Where the files go
+## 5. Where the files go
 
 With `--collective`:
 
@@ -235,7 +300,7 @@ repeated spaces, so `(Composição Coletiva)  Insatisfeita` does not get a twin.
 Override the whole thing with `--score-name`.
 
 Nothing else is written. To gather up what a run produced, see
-[`collect-parts`](#5-collect-parts--what-was-just-made) below.
+[`collect-parts`](#6-collect-parts--what-was-just-made) below.
 
 ### Transposition and keys
 
@@ -256,7 +321,7 @@ library (Ao Léu: `D` / `E` / `B`).
 
 ---
 
-## 5. `collect-parts` — what was just made
+## 6. `collect-parts` — what was just made
 
 The library is filed by key and by score, which is the right place for the files
 and a poor place to answer "what do I still have to upload?". This walks it for
@@ -308,7 +373,7 @@ It exits 1 when the window turned up nothing, so a script can tell.
 
 ---
 
-## 6. Options
+## 7. Options
 
 Both of the `make-parts` commands take these (`collect-parts` has its own,
 listed with it above):
@@ -332,7 +397,7 @@ listed with it above):
 
 ---
 
-## 7. Safety
+## 8. Safety
 
 - The file a score came from is **never written to**: Save As moves the open
   document to the new path, so the original keeps whatever it had.
@@ -344,7 +409,7 @@ listed with it above):
   `make-parts` the score stays open with the edits made so far, so Ctrl+Z is
   enough to back out.
 
-## 8. Calibration
+## 9. Calibration
 
 Menu items and dialog controls are stored as offsets **inside their own window**
 (`src/musescore_utils/layout.py`), and every window is located at run time
@@ -367,13 +432,16 @@ over the defaults at startup, no code change needed.
 
 Measured against MuseScore Studio 4.6.5 on Windows 11, 1920×1080 at 100 %.
 
-## 9. Layout of the code
+## 10. Layout of the code
 
 | file | job |
 | --- | --- |
 | `cli.py` | the plan for one document, running its passes, verifying |
 | `batch.py` | scanning a folder and driving `cli` over every score in it |
 | `collect.py` | finding the files a run touched and copying them out by key |
+| `tui/app.py` | the screen, the log, the confirmation and the one worker thread |
+| `tui/forms.py` | one panel per command: its form, its plan, how it runs |
+| `tui/app.tcss` | the styling, and the colours the keys are shown in |
 | `app.py` | one method per step of the manual routine |
 | `ui.py` | clicks, menus, dropdowns, dialogs, clipboard-based typing |
 | `score_view.py` | reads the canvas pixels: page, title frame, text positions |
