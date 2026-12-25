@@ -1,0 +1,235 @@
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { INSTRUMENTS, type Key } from '../core/music';
+import { buildPartFile, partFingerprint, planPart, staffSpaceOf, type Song } from '../core/song';
+import { MARK_COLORS, MARK_LETTERS } from '../core/transform';
+import { renderPart } from '../engine/engine';
+import { getPart, getSong, savePart, saveSong, type StoredPart } from '../store/db';
+import { ExportSheet } from './ExportSheet';
+import { SettingsSheet } from './SettingsSheet';
+import { StaffSpaceBar } from './StaffSpaceBar';
+
+type Parts = Partial<Record<Key, StoredPart>>;
+
+export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
+  const [song, setSong] = useState<Song | null | undefined>(undefined);
+  const [active, setActive] = useState<Key>('C');
+  const [parts, setParts] = useState<Parts>({});
+  const [working, setWorking] = useState<Key | null>(null);
+  const [error, setError] = useState('');
+  // A song that was just imported waits for its settings before anything is
+  // rendered: which instrument it was written for decides every transposition.
+  const [confirmed, setConfirmed] = useState(!fresh);
+  const [sheet, setSheet] = useState<'settings' | 'export' | null>(fresh ? 'settings' : null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [sizing, setSizing] = useState(false);
+  const run = useRef(0);
+  const latest = useRef<Parts>({});
+  latest.current = parts;
+
+  useEffect(() => {
+    getSong(id).then((found) => {
+      setSong(found ?? null);
+      if (found && !found.targets.includes('C')) setActive(found.targets[0]);
+    });
+  }, [id]);
+
+  // Bring every wanted part up to date, the one on screen first.
+  useEffect(() => {
+    if (!song || !confirmed) return;
+    const mine = ++run.current;
+    const order = [active, ...song.targets].filter((k, i, all) => song.targets.includes(k) && all.indexOf(k) === i);
+    setError('');
+    (async () => {
+      for (const key of order) {
+        const fingerprint = partFingerprint(song, key);
+        let part = latest.current[key]?.fingerprint === fingerprint ? latest.current[key] : await getPart(song.id, key);
+        if (part?.fingerprint !== fingerprint) {
+          if (run.current !== mine) return;
+          setWorking(key);
+          const mscz = buildPartFile(song, key);
+          part = { ...(await renderPart(mscz)), id: `${song.id}:${key}`, songId: song.id, key, fingerprint, mscz };
+          await savePart(part);
+        }
+        if (run.current !== mine) return;
+        const ready = part;
+        setParts((now) => ({ ...now, [key]: ready }));
+      }
+      setWorking(null);
+    })().catch((e: Error) => {
+      if (run.current !== mine) return;
+      setWorking(null);
+      setError(e.message || String(e));
+    });
+  }, [song, confirmed]);
+
+  if (song === undefined) return <div class="screen"><p class="empty">Opening…</p></div>;
+  if (song === null) {
+    return (
+      <div class="screen">
+        <p class="empty">This song is not on this device. <a href="#/">Back to the library</a></p>
+      </div>
+    );
+  }
+
+  const update = (next: Song) => {
+    const stamped = { ...next, updatedAt: Date.now() };
+    setSong(stamped);
+    saveSong(stamped).catch((e: Error) => setError(e.message));
+  };
+
+  const part = parts[active];
+  const current = part && part.fingerprint === partFingerprint(song, active);
+  const markHere = picked === null ? undefined : song.marks.find((m) => m.measure === picked);
+
+  const setMark = (letter: string | null) => {
+    if (picked === null) return;
+    const others = song.marks.filter((m) => m.measure !== picked);
+    update({ ...song, marks: letter ? [...others, { measure: picked, letter }].sort((a, b) => a.measure - b.measure) : others });
+    setPicked(null);
+  };
+
+  return (
+    <div class="screen">
+      <header class="bar">
+        <a class="back" href="#/" aria-label="Back to the library">‹</a>
+        <h1>{song.name}</h1>
+        <button onClick={() => setSheet('settings')}>Settings</button>
+        <button class="primary" onClick={() => setSheet('export')}>Export</button>
+      </header>
+
+      <nav class="tabs" role="tablist">
+        {song.targets.map((key) => (
+          <button
+            key={key}
+            role="tab"
+            aria-selected={key === active}
+            class={key === active ? 'tab on' : 'tab'}
+            onClick={() => { setActive(key); setPicked(null); }}
+          >
+            <b>{key}</b>
+            <span>{INSTRUMENTS[key].label.split(' - ')[1]}</span>
+            {working === key && <span class="dot" aria-label="rendering" />}
+          </button>
+        ))}
+      </nav>
+
+      {error && <p class="error" role="alert">Could not make this part: {error}</p>}
+
+      <main class="viewer">
+        {part ? (
+          <>
+            {!current && <p class="status">Updating…</p>}
+            <Pages part={part} zoom={zoom} picked={picked} onPick={(measure) => { setSizing(false); setPicked(measure); }} />
+            {!sizing && picked === null && (
+              <button class="resize" onClick={() => setSizing(true)}>Staff space</button>
+            )}
+            <span class="zoom">
+              <button aria-label="Zoom out" disabled={zoom <= 1} onClick={() => setZoom((z) => Math.max(1, z - 0.5))}>−</button>
+              <button aria-label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.5))}>+</button>
+            </span>
+            {!sizing && <p class="hint center">Tap a measure to start a section there.</p>}
+          </>
+        ) : (
+          <p class="empty">{confirmed ? (error ? '' : `Making the ${INSTRUMENTS[active].label} part…`) : 'Check the settings to make the parts.'}</p>
+        )}
+      </main>
+
+      {picked !== null && (
+        <div class="sheet marks" role="dialog" aria-label={`Section mark at measure ${picked}`}>
+          <p>Measure {picked}: section starts here</p>
+          <div class="letters">
+            {MARK_LETTERS.map((letter) => (
+              <button
+                key={letter}
+                class={markHere?.letter === letter ? 'letter on' : 'letter'}
+                style={{ '--mark': MARK_COLORS[letter] }}
+                onClick={() => setMark(letter)}
+              >
+                {letter}
+              </button>
+            ))}
+          </div>
+          <div class="row end">
+            {markHere && <button onClick={() => setMark(null)}>Remove mark</button>}
+            <button onClick={() => setPicked(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {sizing && (
+        <StaffSpaceBar
+          value={staffSpaceOf(song)}
+          pages={current ? part!.pages.length : null}
+          onChange={(staffSpace) => update({ ...song, staffSpace })}
+          onClose={() => setSizing(false)}
+        />
+      )}
+
+      {sheet === 'settings' && (
+        <SettingsSheet
+          song={song}
+          fresh={!confirmed}
+          onCancel={() => {
+            if (!confirmed) location.hash = '#/';
+            setSheet(null);
+          }}
+          onSave={(next) => {
+            update(next);
+            if (!next.targets.includes(active)) setActive(next.targets[0]);
+            if (!confirmed) history.replaceState(null, '', `#/song/${song.id}`);
+            setConfirmed(true);
+            setSheet(null);
+          }}
+        />
+      )}
+      {sheet === 'export' && (
+        <ExportSheet
+          song={song}
+          active={active}
+          parts={song.targets.map((key) => ({ key, plan: planPart(song, key), part: parts[key], current: parts[key]?.fingerprint === partFingerprint(song, key) }))}
+          onClose={() => setSheet(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function Pages({ part, zoom, picked, onPick }: {
+  part: StoredPart; zoom: number; picked: number | null; onPick: (measure: number) => void;
+}) {
+  const urls = useMemo(
+    () => part.pages.map((svg) => URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))),
+    [part],
+  );
+  useEffect(() => () => urls.forEach((url) => URL.revokeObjectURL(url)), [urls]);
+  const percent = (value: number, of: number) => `${(100 * value) / of}%`;
+
+  return (
+    <div class="scroller">
+      <div class="pages" style={{ width: `${zoom * 100}%`, maxWidth: `${zoom * 900}px` }}>
+        {urls.map((url, page) => (
+          <div key={url} class="page" style={{ aspectRatio: `${part.pageWidth} / ${part.pageHeight}` }}>
+            <img src={url} alt={`Page ${page + 1}`} draggable={false} />
+            {part.measures.filter((m) => m.page === page).map((m) => (
+              <button
+                key={m.measure}
+                class={picked === m.measure ? 'measure picked' : 'measure'}
+                aria-label={`Measure ${m.measure}`}
+                // The box the engine reports is the staff itself; reach a little
+                // above and below so a finger finds it.
+                style={{
+                  left: percent(m.x, part.pageWidth),
+                  top: percent(m.y - m.height * 0.6, part.pageHeight),
+                  width: percent(m.width, part.pageWidth),
+                  height: percent(m.height * 2.2, part.pageHeight),
+                }}
+                onClick={() => onPick(m.measure)}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

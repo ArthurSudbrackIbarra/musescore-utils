@@ -1,3 +1,12 @@
 .venv/
 __pycache__/
 *.pyc
+
+# the app
+app/node_modules/
+app/dist/
+app/dev-dist/
+# the engine is copied from node_modules by "npm run engine"
+app/public/engine/
+# local scores used for end-to-end checks; they are other people's music
+app/tests/local/
