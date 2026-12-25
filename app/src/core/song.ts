@@ -1,0 +1,126 @@
+// A song: one imported score plus the choices made about it.  The three parts
+// are always derived from this, never edited one after another.
+
+import { INSTRUMENTS, KEYS, type Key, fifthsDelta, semitonesBetween, stripTitleSuffix, titleSuffix } from './music';
+import { packMscz, type BaseScore } from './mscz';
+import { applyHouseStyle, DEFAULT_STAFF_SPACE } from './style';
+import {
+  COLLECTIVE_COMPOSER, collectiveSubtitle, lyricistFor, parseKeyText, partFileName, titleCase,
+} from './texts';
+import { buildPart, readScore, type FrameTexts, type SectionMark } from './transform';
+
+export type PianoMode = 'c' | 'all' | 'none';
+
+export interface Song {
+  id: string;
+  createdAt: number;
+  updatedAt: number;
+  /** the file it was imported from */
+  sourceName: string;
+  /** the instrument the imported score is written for */
+  sourceKey: Key;
+  /** song name, without any "(Bb - Sax Tenor)" */
+  name: string;
+  collective: boolean;
+  subtitle: string;
+  composer: string;
+  /** lyricist lines kept above the key: the style of the piece, a "Forma:" line */
+  notes: string;
+  minor: boolean;
+  /** state the key as a relative pair, "Am/C" */
+  dual: boolean;
+  pianoMode: PianoMode;
+  targets: Key[];
+  marks: SectionMark[];
+  /** staff space in inches; songs saved before this could be set have none */
+  staffSpace?: number;
+  /** opening key signature of the imported score, in fifths */
+  fifths: number;
+  measures: number;
+  base: BaseScore;
+}
+
+export interface PartPlan {
+  key: Key;
+  semitones: number;
+  piano: boolean;
+  texts: FrameTexts;
+  /** the key this part is written in, as its "Tom:" line states it */
+  tom: string;
+  fileName: string;
+}
+
+export function newSong(base: BaseScore, sourceName: string, id: string, now: number): Song {
+  const facts = readScore(base.mscx);
+  const keyText = parseKeyText(facts.texts.lyricist);
+  const fromFile = sourceName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
+  const name = stripTitleSuffix(facts.texts.title) || fromFile;
+  return {
+    id,
+    createdAt: now,
+    updatedAt: now,
+    sourceName,
+    sourceKey: 'C',
+    name: titleCase(name),
+    collective: false,
+    subtitle: facts.texts.subtitle,
+    composer: facts.texts.composer,
+    notes: keyText.keep.join('\n'),
+    minor: keyText.minor ?? false,
+    dual: keyText.dual,
+    pianoMode: 'c',
+    targets: [...KEYS],
+    marks: facts.marks,
+    fifths: facts.fifths,
+    measures: facts.measures,
+    base,
+  };
+}
+
+export const staffSpaceOf = (song: Song): number => song.staffSpace ?? DEFAULT_STAFF_SPACE;
+
+/** Switch the collective-composition texts on, keeping the subtitle's date. */
+export function withCollective(song: Song, on: boolean): Song {
+  if (!on) return { ...song, collective: false };
+  return { ...song, collective: true, subtitle: collectiveSubtitle(song.subtitle), composer: COLLECTIVE_COMPOSER };
+}
+
+export function planPart(song: Song, key: Key): PartPlan {
+  const semitones = semitonesBetween(song.sourceKey, key);
+  const fifths = song.fifths + fifthsDelta(semitones);
+  const keep = song.notes.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lyricist = lyricistFor(keep, fifths, song.minor, song.dual);
+  return {
+    key,
+    semitones,
+    piano: song.pianoMode === 'all' || (song.pianoMode === 'c' && key === 'C'),
+    texts: {
+      title: `${song.name.trim()} ${titleSuffix(key)}`,
+      subtitle: song.subtitle,
+      composer: song.composer,
+      lyricist,
+    },
+    tom: lyricist.split('\n').pop()!,
+    fileName: partFileName(key, song.name, song.collective),
+  };
+}
+
+/** The finished part as a MuseScore file, ready for the engine to lay out. */
+export function buildPartFile(song: Song, key: Key): Uint8Array {
+  const plan = planPart(song, key);
+  return packMscz({
+    mscx: buildPart(song.base.mscx, {
+      semitones: plan.semitones,
+      piano: plan.piano,
+      texts: plan.texts,
+      marks: song.marks,
+    }),
+    mss: applyHouseStyle(song.base.mss, staffSpaceOf(song)),
+  });
+}
+
+/** Changes whenever a part would come out different, so renders can be reused. */
+export function partFingerprint(song: Song, key: Key): string {
+  const plan = planPart(song, key);
+  return JSON.stringify([plan.semitones, plan.piano, plan.texts, song.marks, song.base.mscx.length, INSTRUMENTS[key].label, staffSpaceOf(song)]);
+}

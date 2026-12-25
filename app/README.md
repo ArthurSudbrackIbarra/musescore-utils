@@ -1,0 +1,153 @@
+# Choro Parts
+
+A phone and tablet app that makes the coloured C, Bb and Eb parts of a lead
+sheet. Everything happens on the device: there is no server and no MuseScore
+installation. Scores never leave it.
+
+## Using it
+
+1. **Get a MusicXML file.** Convert the PDF on
+   [musescore.com](https://musescore.com/upload?format=PDF) and download the result as
+   MusicXML (`.mxl`). A score exported from MuseScore Studio as MusicXML works
+   too. MuseScore's own `.mscz` files do not: the engine in the app is older
+   than the MuseScore that writes them.
+2. **Import MusicXML** in the app and check the settings it proposes:
+   - the song name, read from the score's title;
+   - which instrument the imported score is **written for** (C, Bb or Eb). This
+     decides how far each part is transposed;
+   - *Composição Coletiva*, which sets the composer to `Oficina de Choro` and
+     the subtitle to `Composição Coletiva` plus whatever date the old subtitle
+     carried;
+   - minor key, relative pair (`Am/C`), and piano mode.
+3. **Make the parts.** Each one takes a couple of seconds. Switch between them
+   with the tabs.
+4. **Tap a measure** to start a section there, and pick its letter. Marks are
+   kept once and drawn in all three parts.
+5. **Staff space** (the button under the score) makes everything on the page
+   bigger or smaller, the same setting as *Format → Page settings → Staff space*
+   in MuseScore. A smaller one fits more measures on a line and can bring a
+   score back to one page. The parts are made again as you change it, and the
+   bar says how many pages the one on screen takes. It starts at 0.067 in.
+6. **Export**: share one PDF or all three, save a part as a MuseScore file to
+   fix something on the desktop, or save everything as one zip with a folder per
+   key (`Dó`, `Si Bemol`, `Mi Bemol`).
+
+Songs are kept on the device and open without a connection.
+
+### What each part gets
+
+The same things the desktop tool produced:
+
+| | |
+| --- | --- |
+| noteheads | pitch name inside, twice the size, coloured by pitch (C red, D green, E yellow, F navy, G orange, A cyan, B purple; sharps a lighter shade). A note that is tied into stays black. |
+| spelling | one per pitch, sharps only. Piano mode writes `Eb` and `Bb` instead of `D#` and `A#`, by default in the C part only. |
+| title | `<song> (C - Flauta)`, `(Bb - Sax Tenor)`, `(Eb - Sax Alto)` |
+| key line | `Tom: <key>`, the key *that part* is written in, under any lines kept above it |
+| section marks | a ringed letter on a tall bar: A red, B blue, C green, D magenta, then E orange, F teal, G brown, H violet |
+| file name | `(Bb) (Composição Coletiva) Deu Samba.pdf` |
+
+## How it works
+
+```
+MusicXML ──▶ engine: import ──▶ base score (.mscx + style)      kept with the song
+                                      │
+              for each of C, Bb, Eb:  ▼
+                 edit the XML: transpose, respell, colour, texts, section marks
+                                      │
+                                      ▼
+                 engine: lay out ──▶ PDF, page images, where each measure sits
+```
+
+- The **engine** is MuseScore's own engraving code compiled to WebAssembly (the
+  [`webmscore`](https://github.com/LibreScore/webmscore) package, MuseScore
+  4.0). That is why the result looks like MuseScore printed it.
+- The three parts are always derived from the one imported score plus the
+  settings. Nothing is transposed twice.
+- Transposition is done here, not by the engine: every note moves by the same
+  number of semitones and takes the one spelling its pitch has, key signatures
+  and chord symbols move by the matching number of fifths.
+
+| file | job |
+| --- | --- |
+| `src/core/music.ts` | instruments, intervals, key names |
+| `src/core/texts.ts` | the key line, the collective subtitle, file names |
+| `src/core/transform.ts` | everything done to the score's XML |
+| `src/core/style.ts` | the house style (page, spacing, the big noteheads) and the staff space |
+| `src/core/song.ts` | a song and the plan for each of its parts |
+| `src/engine/engine.ts` | talking to the engine |
+| `src/store/db.ts` | songs and renderings on the device (IndexedDB) |
+| `src/ui/` | the screens |
+
+## Running it
+
+Needs [Node.js](https://nodejs.org) 20 or newer.
+
+```bash
+cd app
+npm install
+npm run dev        # http://localhost:5173
+npm test
+npm run build      # the finished app, in dist/
+```
+
+`npm test` also renders every MusicXML file found in `tests/local/` with the
+real engine and writes PDFs and page images to `tests/local/out/`. That folder
+is not committed, since the scores in it are someone's music.
+
+## Getting it onto the phone and the tablet
+
+**To try it**, with the laptop and the device on the same Wi-Fi:
+
+```bash
+npm run build
+npm run preview -- --host
+```
+
+and open the `Network` address it prints in Chrome on the device. Importing,
+viewing and exporting work this way. Installing, working offline and the share
+sheet do not, because browsers only allow those over HTTPS.
+
+**To keep it**, it has to be served over HTTPS. The workflow in
+[`.github/workflows/deploy-app.yml`](../.github/workflows/deploy-app.yml) does
+that with GitHub Pages: on every push to `main` that touches `app/` it runs the
+tests, builds, and publishes `dist/`. It can also be started by hand from the
+repository's *Actions* tab.
+
+One-time setup, in the repository on GitHub:
+
+1. *Settings → Pages → Build and deployment → Source*: choose **GitHub
+   Actions**. GitHub only offers Pages for a private repository on a paid plan
+   (GitHub Pro, which the Student Developer Pack includes). On the free plan
+   the repository has to be public.
+2. Merge to `main`, or run the workflow by hand.
+
+The app is then at `https://<user>.github.io/musescore-utils/`. Open it once in
+Chrome on the device and choose *Add to Home screen*. After that it starts like
+an app and works without a connection.
+
+The published site is public even when the repository is private: anyone with
+the address can open the app. Only the app is there. The scores stay on the
+device and are never uploaded.
+
+Any other static host works too (Cloudflare Pages and Netlify take a private
+repository for free): build with `npm run build` and serve `dist/`.
+
+## Known limits
+
+- **It has not been run on a phone or tablet yet**, only in a desktop browser at
+  phone size. The engine is 17 MB and its speed and memory use on a real device
+  are untested.
+- The engine is MuseScore 4.0 from 2023 and is no longer maintained. Layout is
+  close to current MuseScore but not identical.
+- What musescore.com got wrong in the conversion stays wrong. There is no note
+  editor: export the part as a MuseScore file, fix it on the desktop, export
+  MusicXML and import it again.
+- Courtesy accidentals added by hand in the source are dropped; accidentals are
+  worked out again for each part.
+- Receiving a file through Android's share sheet is not implemented. Use the
+  *Import MusicXML* button.
+
+## Licence
+
+The engine is GPL, so the app that ships it is GPL too (`GPL-3.0-or-later`).

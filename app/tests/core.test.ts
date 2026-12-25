@@ -1,0 +1,202 @@
+import { describe, expect, it } from 'vitest';
+import { fifthsDelta, keyName, semitonesBetween, stripTitleSuffix } from '../src/core/music';
+import { buildPartFile, newSong, partFingerprint, planPart, withCollective } from '../src/core/song';
+import { unpackMscz } from '../src/core/mscz';
+import { applyHouseStyle } from '../src/core/style';
+import { collectiveSubtitle, lyricistFor, parseKeyText, partFileName, titleCase } from '../src/core/texts';
+import { buildPart, readScore, tidyChordName } from '../src/core/transform';
+
+// A two-measure score in the shape the engine writes after a MusicXML import:
+// C major (so no key signature), a G chord symbol, G then D# tied over the bar.
+const SCORE = `<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.00">
+  <Score>
+    <Part><Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff></Part>
+    <Staff id="1">
+      <VBox><height>12</height>
+        <Text><style>title</style><offset x="0" y="-1"/><text><font size="22"/>Deu samba (C - Flauta)</text></Text>
+        <Text><style>subtitle</style><text>Composição coletiva da Oficina de Choro do dia 15/07/2026</text></Text>
+        <Text><style>poet</style><text>Maxixe (C)</text></Text>
+      </VBox>
+      <Measure><voice>
+        <Clef><concertClefType>G</concertClefType></Clef>
+        <TimeSig><sigN>2</sigN><sigD>4</sigD></TimeSig>
+        <Harmony><root>15</root><name>07</name><base>13</base></Harmony>
+        <Chord><durationType>quarter</durationType><StemDirection>up</StemDirection>
+          <Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType>
+          <Note><Accidental><subtype>accidentalSharp</subtype></Accidental>
+            <Spanner type="Tie"><Tie></Tie><next><location><measures>1</measures></location></next></Spanner>
+            <pitch>63</pitch><tpc>23</tpc></Note></Chord>
+        <LayoutBreak><subtype>line</subtype></LayoutBreak>
+      </voice></Measure>
+      <Measure><voice>
+        <StaffText><text><font size="34"/><b>|</b></text></StaffText>
+        <StaffText><text><font size="8"/><b>B</b></text></StaffText>
+        <Chord><durationType>half</durationType>
+          <Note><Spanner type="Tie"><prev><location><measures>-1</measures></location></prev></Spanner>
+            <pitch>63</pitch><tpc>23</tpc></Note></Chord>
+      </voice></Measure>
+    </Staff>
+  </Score>
+</museScore>`;
+
+const texts = { title: 'T', subtitle: '', composer: '', lyricist: 'Tom: C' };
+
+describe('music', () => {
+  it('transposes between the three instruments by the nearest interval', () => {
+    expect(semitonesBetween('C', 'Bb')).toBe(2);
+    expect(semitonesBetween('C', 'Eb')).toBe(-3);
+    expect(semitonesBetween('Bb', 'C')).toBe(-2);
+    expect(semitonesBetween('Bb', 'Eb')).toBe(-5);
+    expect(semitonesBetween('Eb', 'C')).toBe(3);
+    expect(semitonesBetween('Eb', 'Bb')).toBe(5);
+  });
+  it('moves the key signature with the notes', () => {
+    // the table in the desktop README: a source in A major (3 sharps)
+    expect(keyName(3 + fifthsDelta(2))).toBe('B');
+    expect(keyName(3 + fifthsDelta(-3))).toBe('F#');
+    expect(keyName(3 + fifthsDelta(-2))).toBe('G');
+    expect(keyName(3 + fifthsDelta(-5))).toBe('E');
+    expect(keyName(3 + fifthsDelta(3))).toBe('C');
+    expect(keyName(3 + fifthsDelta(5))).toBe('D');
+    expect(keyName(3, true)).toBe('F#m');
+  });
+  it('strips the instrument from a title', () => {
+    expect(stripTitleSuffix('Deu samba (Bb - Sax Tenor)')).toBe('Deu samba');
+    expect(stripTitleSuffix('Deu samba (C) (C - Flauta)')).toBe('Deu samba');
+  });
+});
+
+describe('texts', () => {
+  it('keeps what a lyricist text says besides the key', () => {
+    expect(parseKeyText('Tom: G')).toEqual({ keep: [], minor: false, dual: false });
+    expect(parseKeyText('Maxixe (G)')).toEqual({ keep: ['Maxixe'], minor: false, dual: false });
+    expect(parseKeyText('Tom: Em')).toEqual({ keep: [], minor: true, dual: false });
+    expect(parseKeyText('Bolero (E/C#m)')).toEqual({ keep: ['Bolero'], minor: false, dual: true });
+    expect(parseKeyText('Forma: AA BB A Coda\nTom: Bm/D')).toEqual({ keep: ['Forma: AA BB A Coda'], minor: true, dual: true });
+  });
+  it('writes the key line the way the score stated it', () => {
+    expect(lyricistFor(['Maxixe'], -1, false, false)).toBe('Maxixe\nTom: F');
+    expect(lyricistFor([], 0, true, true)).toBe('Tom: Am/C');
+    expect(lyricistFor([], 2, false, true)).toBe('Tom: D/Bm');
+  });
+  it('keeps the date of a collective subtitle', () => {
+    expect(collectiveSubtitle('Composição coletiva da Oficina de Choro do dia 15/07/2026')).toBe('Composição Coletiva 15/07/2026');
+    expect(collectiveSubtitle('Composias coletra Oficina de Choro (I7/10/2025')).toBe('Composição Coletiva 7/10/2025');
+    expect(collectiveSubtitle('')).toBe('Composição Coletiva');
+  });
+  it('names files like the library does', () => {
+    expect(titleCase('do jeito que deu')).toBe('Do Jeito Que Deu');
+    expect(titleCase('água de beber')).toBe('Água De Beber');
+    expect(partFileName('Bb', 'deu samba', true)).toBe('(Bb) (Composição Coletiva) Deu Samba');
+    expect(partFileName('C', 'Ache o Pato!', false)).toBe('(C) Ache O Pato!');
+  });
+});
+
+describe('reading a score', () => {
+  it('finds the texts, the key and the section marks', () => {
+    const facts = readScore(SCORE);
+    expect(facts.texts.title).toBe('Deu samba (C - Flauta)');
+    expect(facts.texts.lyricist).toBe('Maxixe (C)');
+    expect(facts.fifths).toBe(0);
+    expect(facts.measures).toBe(2);
+    expect(facts.marks).toEqual([{ measure: 2, letter: 'B' }]);
+  });
+});
+
+describe('building a part', () => {
+  const bb = buildPart(SCORE, { semitones: 2, piano: false, texts, marks: [{ measure: 1, letter: 'A' }] });
+  const notes = bb.match(/<Note>[\s\S]*?<\/Note>/g)!;
+
+  it('moves and respells every note', () => {
+    expect(notes[0]).toContain('<pitch>69</pitch>');
+    expect(notes[0]).toContain('<tpc>17</tpc>'); // A
+    expect(notes[1]).toContain('<pitch>65</pitch>');
+    expect(notes[1]).toContain('<tpc>13</tpc>'); // D# + 2 = F
+    expect(bb).not.toContain('<Accidental>');
+  });
+  it('gives notes the big coloured pitch-name head, except tied-into ones', () => {
+    expect(notes[0]).toContain('<small>1</small><headScheme>name-pitch</headScheme><color r="14" g="141" b="155" a="255"/>');
+    expect(notes[1]).toContain('<headScheme>name-pitch</headScheme>'); // tied out of: still coloured
+    expect(notes[2]).not.toContain('headScheme');
+    expect(notes[2]).not.toContain('<color');
+  });
+  it('adds the key signature C major never wrote, and moves chord symbols', () => {
+    expect(bb).toContain('<KeySig><accidental>2</accidental></KeySig><TimeSig>');
+    expect(bb).toContain('<root>17</root><name>0</name><base>15</base>');
+  });
+  it('drops the source page layout', () => {
+    expect(bb).not.toContain('LayoutBreak');
+    expect(bb).not.toContain('StemDirection');
+  });
+  it('rewrites the frame texts and replaces old section marks with the wanted ones', () => {
+    expect(bb).toContain('<VBox><height>10</height><Text><style>title</style><text>T</text></Text><Text><style>poet</style><text>Tom: C</text></Text></VBox>');
+    expect(bb).not.toContain('StaffText');
+    expect(bb.match(/<SystemText>/g)).toHaveLength(2);
+    expect(bb).toContain('<color r="176" g="0" b="0" a="255"/>');
+    expect(bb.indexOf('<SystemText>')).toBeLessThan(bb.indexOf('<Chord>'));
+  });
+  it('spells Eb and Bb in piano mode but keeps the D# colour', () => {
+    const c = buildPart(SCORE, { semitones: 0, piano: true, texts, marks: [] });
+    const dSharp = c.match(/<Note>[\s\S]*?<\/Note>/g)![1];
+    expect(dSharp).toContain('<tpc>11</tpc>');
+    expect(dSharp).toContain('<color r="60" g="162" b="65" a="255"/>');
+    expect(c).not.toContain('<KeySig>');
+  });
+  it('folds a key signature past seven sharps, chords with it', () => {
+    const sharp = SCORE.replace('<TimeSig>', '<KeySig><accidental>6</accidental></KeySig><TimeSig>');
+    const up = buildPart(sharp, { semitones: 2, piano: false, texts, marks: [] });
+    expect(up).toContain('<accidental>-4</accidental>'); // F# major + a tone = Ab major
+    expect(up).toContain('<root>17</root>');
+  });
+  it('tidies the two chord names the engine imports oddly', () => {
+    expect(tidyChordName('m7(b5)()')).toBe('m7(b5)');
+    expect(tidyChordName('07')).toBe('0');
+    expect(tidyChordName('7(b9)')).toBe('7(b9)');
+  });
+});
+
+describe('a song', () => {
+  const song = withCollective(newSong({ mscx: SCORE, mss: '<Style></Style>' }, 'deu-samba.mxl', 'id', 0), true);
+
+  it('reads its defaults from the file', () => {
+    expect(song.name).toBe('Deu Samba');
+    expect(song.notes).toBe('Maxixe');
+    expect(song.subtitle).toBe('Composição Coletiva 15/07/2026');
+    expect(song.composer).toBe('Oficina de Choro');
+    expect(song.marks).toEqual([{ measure: 2, letter: 'B' }]);
+  });
+  it('plans each part from the one source', () => {
+    const eb = planPart({ ...song, sourceKey: 'Bb' }, 'Eb');
+    expect(eb.semitones).toBe(-5);
+    expect(eb.texts.title).toBe('Deu Samba (Eb - Sax Alto)');
+    expect(eb.texts.lyricist).toBe('Maxixe\nTom: G');
+    expect(eb.piano).toBe(false);
+    expect(eb.fileName).toBe('(Eb) (Composição Coletiva) Deu Samba');
+    expect(planPart(song, 'C').piano).toBe(true);
+  });
+});
+
+describe('staff space', () => {
+  const song = newSong({ mscx: SCORE, mss: '<museScore><Style>\n<Spatium>1.75</Spatium>\n  </Style></museScore>' }, 'x.mxl', 'id', 0);
+  const spatium = (s: typeof song) => unpackMscz(buildPartFile(s, 'C')).mss.match(/<Spatium>([^<]*)</)![1];
+
+  it('is the house 0.067 in unless the song says otherwise', () => {
+    expect(spatium(song)).toBe('1.7018');
+    expect(spatium({ ...song, staffSpace: 0.06 })).toBe('1.5240');
+  });
+  it('makes the parts be rendered again when it changes', () => {
+    expect(partFingerprint({ ...song, staffSpace: 0.06 }, 'C')).not.toBe(partFingerprint(song, 'C'));
+    expect(partFingerprint({ ...song, staffSpace: 0.067 }, 'C')).toBe(partFingerprint(song, 'C'));
+  });
+});
+
+describe('house style', () => {
+  it('replaces known values and adds missing ones', () => {
+    const styled = applyHouseStyle('<museScore><Style>\n<smallNoteMag>0.7</smallNoteMag>\n  </Style></museScore>');
+    expect(styled).toContain('<smallNoteMag>2</smallNoteMag>');
+    expect(styled).toContain('<stemWidth>0.2</stemWidth>');
+    expect(styled.match(/<smallNoteMag>/g)).toHaveLength(1);
+  });
+});
