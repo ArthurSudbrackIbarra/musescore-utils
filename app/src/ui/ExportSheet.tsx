@@ -28,8 +28,8 @@ export function ExportSheet({ song, active, parts, onClose }: {
     if (how === 'downloaded') setNote(files.length > 1 ? `${files.length} files saved to Downloads.` : `${files[0].name} saved to Downloads.`);
     if (how === 'shared') onClose();
   };
-  const save = (files: OutFile[]) => {
-    saveFiles(files);
+  const save = async (files: OutFile[]) => {
+    await saveFiles(files);
     setNote(files.length > 1 ? `${files.length} files saved to Downloads.` : `${files[0].name} saved to Downloads.`);
   };
 
@@ -38,10 +38,22 @@ export function ExportSheet({ song, active, parts, onClose }: {
       <div class="sheet export" role="dialog" aria-label="Export">
         <h2>Export</h2>
         {!all && <p class="hint">Some parts are still being made; they can be exported when they are done.</p>}
-        <button class="primary" disabled={!here} onClick={() => share([pdfOf(here!)])}>
-          Share the {INSTRUMENTS[active].label} PDF
-        </button>
-        <button disabled={!all} onClick={() => share(ready.map(pdfOf))}>Share all {parts.length} PDFs</button>
+        <div class="pair">
+          <span>{INSTRUMENTS[active].label} PDF</span>
+          <button class="primary" disabled={!here} aria-label={`Share the ${INSTRUMENTS[active].label} PDF`} onClick={() => share([pdfOf(here!)])}>
+            Share
+          </button>
+          <button disabled={!here} aria-label={`Download the ${INSTRUMENTS[active].label} PDF`} onClick={() => save([pdfOf(here!)])}>
+            Download
+          </button>
+        </div>
+        {parts.length > 1 && (
+          <div class="pair">
+            <span>All {parts.length} PDFs</span>
+            <button disabled={!all} aria-label={`Share all ${parts.length} PDFs`} onClick={() => share(ready.map(pdfOf))}>Share</button>
+            <button disabled={!all} aria-label={`Download all ${parts.length} PDFs`} onClick={() => save(ready.map(pdfOf))}>Download</button>
+          </div>
+        )}
         <button disabled={!here} onClick={() => save([msczOf(here!)])}>Save the {active} part as a MuseScore file</button>
         <button
           disabled={!all}

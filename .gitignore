@@ -10,3 +10,4 @@ app/dev-dist/
 app/public/engine/
 # local scores used for end-to-end checks; they are other people's music
 app/tests/local/
+app/.vite/
