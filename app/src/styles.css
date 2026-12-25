@@ -47,7 +47,7 @@ button.quiet { border-color: transparent; background: none; color: var(--muted);
   border-bottom: 1px solid var(--line);
 }
 .bar h1 { flex: 1; min-width: 0; font-size: 1.15rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.back { display: grid; place-items: center; width: 44px; height: 44px; font-size: 1.9rem; line-height: 1; text-decoration: none; color: var(--ink); border-radius: var(--radius); }
+.back { flex: none; display: grid; place-items: center; width: 44px; height: 44px; color: var(--ink); border-radius: var(--radius); }
 
 .hint { color: var(--muted); font-size: 0.9rem; }
 .center { text-align: center; padding: 12px; }
@@ -124,4 +124,7 @@ button.quiet { border-color: transparent; background: none; color: var(--muted);
 .choice button { flex: 1; }
 .choice button.on { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .export button { text-align: left; }
+.pair { display: flex; align-items: center; gap: 8px; }
+.pair span { flex: 1; min-width: 0; }
+.export .pair button { text-align: center; }
 .export .row button { text-align: center; }

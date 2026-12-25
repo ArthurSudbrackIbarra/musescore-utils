@@ -92,7 +92,11 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   return (
     <div class="screen">
       <header class="bar">
-        <a class="back" href="#/" aria-label="Back to the library">‹</a>
+        <a class="back" href="#/" aria-label="Back to the library">
+          <svg width="10" height="18" viewBox="0 0 10 18" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8.5 1.5 1.5 9l7 7.5" />
+          </svg>
+        </a>
         <h1>{song.name}</h1>
         <button onClick={() => setSheet('settings')}>Settings</button>
         <button class="primary" onClick={() => setSheet('export')}>Export</button>

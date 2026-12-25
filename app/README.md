@@ -28,7 +28,7 @@ installation. Scores never leave it.
    in MuseScore. A smaller one fits more measures on a line and can bring a
    score back to one page. The parts are made again as you change it, and the
    bar says how many pages the one on screen takes. It starts at 0.067 in.
-6. **Export**: share one PDF or all three, save a part as a MuseScore file to
+6. **Export**: share or download one PDF or all three, save a part as a MuseScore file to
    fix something on the desktop, or save everything as one zip with a folder per
    key (`Dó`, `Si Bemol`, `Mi Bemol`).
 

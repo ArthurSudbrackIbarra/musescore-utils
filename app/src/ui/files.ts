@@ -36,12 +36,16 @@ export async function shareOrDownload(files: OutFile[], title: string): Promise<
       // fall through: some share targets refuse a file type they claimed to take
     }
   }
-  files.forEach(download);
+  await saveFiles(files);
   return 'downloaded';
 }
 
-export function saveFiles(files: OutFile[]): void {
-  files.forEach(download);
+/** Download the files, a moment apart: browsers drop downloads started together. */
+export async function saveFiles(files: OutFile[]): Promise<void> {
+  for (const [i, file] of files.entries()) {
+    if (i) await new Promise((done) => setTimeout(done, 300));
+    download(file);
+  }
 }
 
 /** One zip with a folder per key, the way the library on disk is laid out. */
