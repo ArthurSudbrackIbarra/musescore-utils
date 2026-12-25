@@ -115,6 +115,63 @@ def build_jobs(args) -> tuple[list[cli.Job], list[tuple[pathlib.Path, str]]]:
     return jobs, skipped
 
 
+def run_all(
+    ms: MuseScore,
+    jobs: list[cli.Job],
+    *,
+    log=print,
+    warn=lambda line: print(line, file=sys.stderr),
+    stop_on_error: bool = False,
+    should_stop=None,
+    on_score=None,
+    on_pass=None,
+) -> tuple[list[cli.Job], list[tuple[cli.Job, str]]]:
+    """Open, run and close every job in turn.  Returns what worked and what did not.
+
+    The hooks are what lets the same loop run under the terminal and under the
+    TUI: ``log`` and ``warn`` take the output, ``should_stop`` is asked between
+    scores (so a stop never lands halfway through one), and ``on_score`` /
+    ``on_pass`` say which score and which version are starting.
+    """
+    done: list[cli.Job] = []
+    failures: list[tuple[cli.Job, str]] = []
+    consecutive = 0
+    for n, job in enumerate(jobs, 1):
+        if should_stop is not None and should_stop():
+            warn(f"stopped before {job.source.name} - {len(jobs) - n + 1} score(s) left")
+            break
+        started = time.monotonic()
+        if on_score is not None:
+            on_score(n, len(jobs), job)
+        log(f"[{n}/{len(jobs)}] {job.source.name}")
+        try:
+            ms.open_score(job.source)
+            cli.run_job(ms, job, log=log, on_pass=on_pass)
+            done.append(job)
+            consecutive = 0
+            log(f"  done in {time.monotonic() - started:.0f}s\n")
+        except (UiError, TimeoutError) as exc:
+            failures.append((job, str(exc)))
+            consecutive += 1
+            warn(f"  !! failed: {exc}\n")
+        # Close whatever is open either way, so the next score starts clean.
+        try:
+            # Only ever close the document we opened - never a window the user
+            # had open beside it.
+            ms.close_document(expect={job.source.stem} |
+                              {plan.mscz.stem for plan in job.plans})
+        except (UiError, TimeoutError) as exc:
+            warn(f"  ! could not close the document: {exc}")
+        if failures and stop_on_error:
+            warn("stopping after the first failure (--stop-on-error)")
+            break
+        if consecutive >= MAX_CONSECUTIVE_FAILURES:
+            warn(f"stopping: {consecutive} scores in a row failed - something is "
+                 "wrong with the setup rather than with the files")
+            break
+    return done, failures
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     win32.ensure_dpi_aware()
@@ -159,37 +216,12 @@ def main(argv: list[str] | None = None) -> int:
     ms = MuseScore(settle=args.settle)
     done: list[cli.Job] = []
     failures: list[tuple[cli.Job, str]] = []
-    consecutive = 0
     try:
         ms.ensure_running()
-        for n, job in enumerate(jobs, 1):
-            started = time.monotonic()
-            print(f"[{n}/{len(jobs)}] {job.source.name}")
-            try:
-                ms.open_score(job.source)
-                cli.run_job(ms, job)
-                done.append(job)
-                consecutive = 0
-                print(f"  done in {time.monotonic() - started:.0f}s\n")
-            except (UiError, TimeoutError) as exc:
-                failures.append((job, str(exc)))
-                consecutive += 1
-                print(f"  !! failed: {exc}\n", file=sys.stderr)
-            # Close whatever is open either way, so the next score starts clean.
-            try:
-                # Only ever close the document we opened - never a window the
-                # user had open beside it.
-                ms.close_document(expect={job.source.stem} |
-                                  {plan.mscz.stem for plan in job.plans})
-            except (UiError, TimeoutError) as exc:
-                print(f"  ! could not close the document: {exc}", file=sys.stderr)
-            if failures and args.stop_on_error:
-                print("stopping after the first failure (--stop-on-error)", file=sys.stderr)
-                break
-            if consecutive >= MAX_CONSECUTIVE_FAILURES:
-                print(f"stopping: {consecutive} scores in a row failed - something is "
-                      "wrong with the setup rather than with the files", file=sys.stderr)
-                break
+        done, failures = run_all(ms, jobs, stop_on_error=args.stop_on_error)
+    except (UiError, TimeoutError) as exc:  # MuseScore never came up
+        print(f"\nerror: {exc}", file=sys.stderr)
+        return 1
     finally:
         ui.restore_clipboard(clipboard)
 
