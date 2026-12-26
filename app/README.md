@@ -1,8 +1,11 @@
 # Choro Parts
 
 A phone and tablet app that makes the coloured C, Bb and Eb parts of a lead
-sheet, plus one that is always in the key of C. Everything happens on the device: there is no server and no MuseScore
-installation. Scores never leave it.
+sheet, plus one that is always in the key of C. Everything happens on the
+device: there is no server and no MuseScore installation. Scores never leave it.
+
+Pictures of it, and an example tune to try it with, are on the
+[front page of the repository](../README.md).
 
 ## Using it
 
@@ -14,7 +17,8 @@ installation. Scores never leave it.
 2. **Import MusicXML** in the app and check the settings it proposes:
    - the song name, read from the score's title;
    - which instrument the imported score is **written for** (C, Bb or Eb). This
-     decides how far each part is transposed;
+     decides how far each part is transposed. A file that says its top line
+     is for a Bb or an Eb instrument starts with that already chosen;
    - *Composição Coletiva*, which sets the composer to `Oficina de Choro` and
      the subtitle to `Composição Coletiva` plus whatever date the old subtitle
      carried;
@@ -42,11 +46,17 @@ installation. Scores never leave it.
    in MuseScore. A smaller one fits more measures on a line and can bring a
    score back to one page. The parts are made again as you change it, and the
    bar says how many pages the one on screen takes. It starts at 0.067 in.
-7. **Export**: share or download one PDF or all of them, save a part as a MuseScore file to
-   fix something on the desktop, or save everything as one zip with a folder per
-   key (`Dó`, `Si Bemol`, `Mi Bemol`, `Tom C`).
+7. **Export**: share or download one PDF or all of them, save a part as a
+   MuseScore file to fix something on the desktop, or save everything as one zip
+   with a folder per key (`Dó`, `Si Bemol`, `Mi Bemol`, `Tom C`).
 
 Songs are kept on the device and open without a connection.
+
+A score can **mix instruments**, a flute line over a tenor sax line, each
+printed in its own key. When the file says which instrument each line is for,
+every line is brought to read like the top one, so a part is in one key from
+top to bottom and any of its lines can be played from it. A file that does not
+say so (a converted PDF usually does not) keeps its lines as they are printed.
 
 ### What each part gets
 
