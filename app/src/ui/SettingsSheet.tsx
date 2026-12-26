@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { INSTRUMENTS, KEYS, type Key } from '../core/music';
+import { IN_C, INSTRUMENTS, KEYS, PART_IDS, type PartId } from '../core/music';
 import { planPart, withCollective, type PianoMode, type Song } from '../core/song';
 
 export function SettingsSheet({ song, fresh, onSave, onCancel }: {
@@ -7,8 +7,8 @@ export function SettingsSheet({ song, fresh, onSave, onCancel }: {
 }) {
   const [draft, setDraft] = useState(song);
   const set = (patch: Partial<Song>) => setDraft((d) => ({ ...d, ...patch }));
-  const toggleTarget = (key: Key) => {
-    const targets = KEYS.filter((k) => (k === key ? !draft.targets.includes(k) : draft.targets.includes(k)));
+  const toggleTarget = (key: PartId) => {
+    const targets = PART_IDS.filter((k) => (k === key ? !draft.targets.includes(k) : draft.targets.includes(k)));
     if (targets.length) set({ targets });
   };
   const valid = draft.name.trim().length > 0;
@@ -42,12 +42,13 @@ export function SettingsSheet({ song, fresh, onSave, onCancel }: {
         <fieldset>
           <legend>Parts to make</legend>
           <div class="choice">
-            {KEYS.map((key) => (
+            {PART_IDS.map((key) => (
               <button type="button" key={key} class={draft.targets.includes(key) ? 'on' : ''} aria-pressed={draft.targets.includes(key)} onClick={() => toggleTarget(key)}>
                 {key}
               </button>
             ))}
           </div>
+          <p class="hint">{IN_C} is the song moved to the key of C, whatever key it is in.</p>
         </fieldset>
 
         <label class="check">

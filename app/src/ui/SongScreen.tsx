@@ -1,20 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { INSTRUMENTS, type Key } from '../core/music';
-import { buildPartFile, partFingerprint, planPart, staffSpaceOf, type Song } from '../core/song';
-import { MARK_COLORS, MARK_LETTERS } from '../core/transform';
+import { PARTS, type PartId } from '../core/music';
+import { buildPartFile, partFingerprint, planPart, staffSpaceOf, upgradeSong, type Song } from '../core/song';
+import { PAINT_STRENGTH, laneCount, paintRects, type Paint, type PaintRect } from '../core/paint';
+import { MARK_COLORS, MARK_LETTERS, staffNames } from '../core/transform';
 import { renderPart } from '../engine/engine';
 import { getPart, getSong, savePart, saveSong, type StoredPart } from '../store/db';
 import { ExportSheet } from './ExportSheet';
+import { PaintBar, Swatches } from './PaintBar';
 import { SettingsSheet } from './SettingsSheet';
 import { StaffSpaceBar } from './StaffSpaceBar';
 
-type Parts = Partial<Record<Key, StoredPart>>;
+type Parts = Partial<Record<PartId, StoredPart>>;
 
 export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   const [song, setSong] = useState<Song | null | undefined>(undefined);
-  const [active, setActive] = useState<Key>('C');
+  const [active, setActive] = useState<PartId>('C');
   const [parts, setParts] = useState<Parts>({});
-  const [working, setWorking] = useState<Key | null>(null);
+  const [working, setWorking] = useState<PartId | null>(null);
   const [error, setError] = useState('');
   // A song that was just imported waits for its settings before anything is
   // rendered: which instrument it was written for decides every transposition.
@@ -22,14 +24,14 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   const [sheet, setSheet] = useState<'settings' | 'export' | null>(fresh ? 'settings' : null);
   const [picked, setPicked] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
-  const [sizing, setSizing] = useState(false);
+  const [tool, setTool] = useState<'size' | 'paint' | null>(null);
   const run = useRef(0);
   const latest = useRef<Parts>({});
   latest.current = parts;
 
   useEffect(() => {
     getSong(id).then((found) => {
-      setSong(found ?? null);
+      setSong(found ? upgradeSong(found) : null);
       if (found && !found.targets.includes('C')) setActive(found.targets[0]);
     });
   }, [id]);
@@ -82,6 +84,26 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   const current = part && part.fingerprint === partFingerprint(song, active);
   const markHere = picked === null ? undefined : song.marks.find((m) => m.measure === picked);
 
+  const paint: Paint = song.paint ?? {};
+  const rectsFor = (key: PartId): PaintRect[] => {
+    const made = parts[key];
+    return made ? paintRects({ measures: made.measures, staves: made.staves ?? [] }, song.paint, song.marks, key) : [];
+  };
+  // The lines of the score, by name; a lead sheet has one and offers no choice.
+  const lanesOf = (made: StoredPart): string[] => {
+    const names = staffNames(song.base.mscx);
+    return Array.from({ length: laneCount({ measures: made.measures, staves: made.staves ?? [] }) }, (_unused, i) => names[i] ?? '');
+  };
+  const paintHere = picked === null ? undefined : paint.bars?.[picked];
+  const setBar = (color: string | null) => {
+    if (picked === null) return;
+    const bars = { ...paint.bars };
+    if (color) bars[picked] = color;
+    else delete bars[picked];
+    update({ ...song, paint: { ...paint, bars } });
+    setPicked(null);
+  };
+
   const setMark = (letter: string | null) => {
     if (picked === null) return;
     const others = song.marks.filter((m) => m.measure !== picked);
@@ -111,8 +133,7 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
             class={key === active ? 'tab on' : 'tab'}
             onClick={() => { setActive(key); setPicked(null); }}
           >
-            <b>{key}</b>
-            <span>{INSTRUMENTS[key].label.split(' - ')[1]}</span>
+            <span class="tab-name"><b>{key}</b>{PARTS[key].detail && <span>{PARTS[key].detail}</span>}</span>
             {working === key && <span class="dot" aria-label="rendering" />}
           </button>
         ))}
@@ -124,24 +145,27 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
         {part ? (
           <>
             {!current && <p class="status">Updating…</p>}
-            <Pages part={part} zoom={zoom} picked={picked} onPick={(measure) => { setSizing(false); setPicked(measure); }} />
-            {!sizing && picked === null && (
-              <button class="resize" onClick={() => setSizing(true)}>Staff space</button>
+            <Pages part={part} zoom={zoom} picked={picked} paint={current ? rectsFor(active) : []} onPick={(measure) => { setTool(null); setPicked(measure); }} />
+            {tool === null && picked === null && (
+              <span class="tools">
+                <button onClick={() => setTool('size')}>Staff space</button>
+                <button onClick={() => setTool('paint')}>Paint</button>
+              </span>
             )}
             <span class="zoom">
               <button aria-label="Zoom out" disabled={zoom <= 1} onClick={() => setZoom((z) => Math.max(1, z - 0.5))}>−</button>
               <button aria-label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.5))}>+</button>
             </span>
-            {!sizing && <p class="hint center">Tap a measure to start a section there.</p>}
+            {tool !== 'size' && <p class="hint center">Tap a measure to start a section there or to paint it.</p>}
           </>
         ) : (
-          <p class="empty">{confirmed ? (error ? '' : `Making the ${INSTRUMENTS[active].label} part…`) : 'Check the settings to make the parts.'}</p>
+          <p class="empty">{confirmed ? (error ? '' : `Making the ${PARTS[active].label} part…`) : 'Check the settings to make the parts.'}</p>
         )}
       </main>
 
       {picked !== null && (
-        <div class="sheet marks" role="dialog" aria-label={`Section mark at measure ${picked}`}>
-          <p>Measure {picked}: section starts here</p>
+        <div class="sheet marks" role="dialog" aria-label={`Measure ${picked}`}>
+          <p>Measure {picked}: a section starts here</p>
           <div class="letters">
             {MARK_LETTERS.map((letter) => (
               <button
@@ -154,19 +178,33 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
               </button>
             ))}
           </div>
+          <p>Or paint this bar</p>
+          <Swatches label="Colour of this bar" chosen={paintHere} onPick={setBar} />
           <div class="row end">
+            {paintHere && <button onClick={() => setBar(null)}>Remove paint</button>}
             {markHere && <button onClick={() => setMark(null)}>Remove mark</button>}
             <button onClick={() => setPicked(null)}>Cancel</button>
           </div>
         </div>
       )}
 
-      {sizing && (
+      {tool === 'paint' && (
+        <PaintBar
+          paint={paint}
+          part={active}
+          lanes={part ? lanesOf(part) : []}
+          sections={song.marks.length > 0}
+          onChange={(next) => update({ ...song, paint: next })}
+          onClose={() => setTool(null)}
+        />
+      )}
+
+      {tool === 'size' && (
         <StaffSpaceBar
           value={staffSpaceOf(song)}
           pages={current ? part!.pages.length : null}
           onChange={(staffSpace) => update({ ...song, staffSpace })}
-          onClose={() => setSizing(false)}
+          onClose={() => setTool(null)}
         />
       )}
 
@@ -191,7 +229,7 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
         <ExportSheet
           song={song}
           active={active}
-          parts={song.targets.map((key) => ({ key, plan: planPart(song, key), part: parts[key], current: parts[key]?.fingerprint === partFingerprint(song, key) }))}
+          parts={song.targets.map((key) => ({ key, plan: planPart(song, key), part: parts[key], current: parts[key]?.fingerprint === partFingerprint(song, key), paint: rectsFor(key) }))}
           onClose={() => setSheet(null)}
         />
       )}
@@ -199,14 +237,16 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   );
 }
 
-function Pages({ part, zoom, picked, onPick }: {
-  part: StoredPart; zoom: number; picked: number | null; onPick: (measure: number) => void;
+function Pages({ part, zoom, picked, paint, onPick }: {
+  part: StoredPart; zoom: number; picked: number | null; paint: PaintRect[]; onPick: (measure: number) => void;
 }) {
   const urls = useMemo(
     () => part.pages.map((svg) => URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))),
     [part],
   );
   useEffect(() => () => urls.forEach((url) => URL.revokeObjectURL(url)), [urls]);
+  // The height of one staff: a bar's own box covers every line of the score.
+  const staff = part.staves?.[0]?.height;
   const percent = (value: number, of: number) => `${(100 * value) / of}%`;
 
   return (
@@ -215,18 +255,34 @@ function Pages({ part, zoom, picked, onPick }: {
         {urls.map((url, page) => (
           <div key={url} class="page" style={{ aspectRatio: `${part.pageWidth} / ${part.pageHeight}` }}>
             <img src={url} alt={`Page ${page + 1}`} draggable={false} />
+            {paint.filter((r) => r.page === page).map((r, i) => (
+              <span
+                key={i}
+                class="paint"
+                style={{
+                  left: percent(r.x, part.pageWidth),
+                  top: percent(r.y, part.pageHeight),
+                  width: percent(r.width, part.pageWidth),
+                  height: percent(r.height, part.pageHeight),
+                  // a radius in percent is taken of each side on its own, so both are given
+                  borderRadius: `${percent(r.radius, r.width)} / ${percent(r.radius, r.height)}`,
+                  background: r.color,
+                  opacity: PAINT_STRENGTH,
+                }}
+              />
+            ))}
             {part.measures.filter((m) => m.page === page).map((m) => (
               <button
                 key={m.measure}
                 class={picked === m.measure ? 'measure picked' : 'measure'}
                 aria-label={`Measure ${m.measure}`}
-                // The box the engine reports is the staff itself; reach a little
+                // The box the engine reports is the staves alone; reach a little
                 // above and below so a finger finds it.
                 style={{
                   left: percent(m.x, part.pageWidth),
-                  top: percent(m.y - m.height * 0.6, part.pageHeight),
+                  top: percent(m.y - (staff ?? m.height) * 0.6, part.pageHeight),
                   width: percent(m.width, part.pageWidth),
-                  height: percent(m.height * 2.2, part.pageHeight),
+                  height: percent(m.height + (staff ?? m.height) * 1.2, part.pageHeight),
                 }}
                 onClick={() => onPick(m.measure)}
               />

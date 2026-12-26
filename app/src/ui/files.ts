@@ -2,7 +2,7 @@
 // download everywhere else.
 
 import { zipSync } from 'fflate';
-import { INSTRUMENTS, type Key } from '../core/music';
+import { PARTS, type PartId } from '../core/music';
 
 export interface OutFile {
   name: string;
@@ -49,10 +49,10 @@ export async function saveFiles(files: OutFile[]): Promise<void> {
 }
 
 /** One zip with a folder per key, the way the library on disk is laid out. */
-export function zipByKey(parts: { key: Key; files: OutFile[] }[], name: string): OutFile {
+export function zipByKey(parts: { key: PartId; files: OutFile[] }[], name: string): OutFile {
   const tree: Record<string, Uint8Array> = {};
   for (const part of parts) {
-    for (const file of part.files) tree[`${INSTRUMENTS[part.key].folder}/${file.name}`] = file.bytes;
+    for (const file of part.files) tree[`${PARTS[part.key].folder}/${file.name}`] = file.bytes;
   }
   return { name, type: 'application/zip', bytes: zipSync(tree) };
 }

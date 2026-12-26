@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { INSTRUMENTS } from '../core/music';
 import { newSong, type Song } from '../core/song';
 import { importMusicXml } from '../engine/engine';
 import { deleteSong, listSongs, saveSong } from '../store/db';
@@ -76,7 +75,7 @@ export function Library() {
               <a href={`#/song/${song.id}`}>
                 <span class="song-name">{song.name}</span>
                 <span class="song-meta">
-                  written for {INSTRUMENTS[song.sourceKey].label} · {song.measures} measures ·{' '}
+                  For {song.sourceKey} · {song.measures} measures ·{' '}
                   {new Date(song.updatedAt).toLocaleDateString()}
                 </span>
               </a>

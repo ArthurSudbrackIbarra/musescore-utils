@@ -6,6 +6,7 @@
 // so nothing is ever freed - the whole worker goes instead.
 
 import { inputFormat, unpackMscz, type BaseScore } from '../core/mscz';
+import { findStaves, type Box, type MeasureSpot } from '../core/paint';
 
 interface EngineScore {
   npages(): Promise<number>;
@@ -20,15 +21,8 @@ interface EngineApi {
   load(format: string, data: Uint8Array, fonts: Uint8Array[], doLayout: boolean): Promise<EngineScore>;
 }
 
-export interface MeasureBox {
-  /** 1-based measure number */
-  measure: number;
-  page: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+/** Where a measure is on its page: the whole system's height when the score has several lines. */
+export type MeasureBox = MeasureSpot;
 
 export interface Rendering {
   pdf: Uint8Array;
@@ -38,6 +32,8 @@ export interface Rendering {
   pageWidth: number;
   pageHeight: number;
   measures: MeasureBox[];
+  /** every staff on every page; parts stored before bars could be painted have none */
+  staves?: Box[];
 }
 
 function api(): EngineApi {
@@ -88,6 +84,7 @@ export async function renderPart(mscz: Uint8Array): Promise<Rendering> {
       measures: positions.elements.map((e) => ({
         measure: e.id + 1, page: e.page, x: e.x, y: e.y, width: e.sx, height: e.sy,
       })),
+      staves: findStaves(pages),
     };
   } finally {
     score.destroy(false);

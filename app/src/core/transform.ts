@@ -5,7 +5,7 @@
 // hand-placed section marks.  Here it is all done on the score's XML (.mscx),
 // which the engine then lays out and prints.
 
-import { fifthsDelta, foldFifths } from './music';
+import { fifthsDelta, foldFifths, keyOfTransposition, nearestOctave, type Key } from './music';
 
 // One spelling per pitch class.  Index = pitch % 12, value = MuseScore's tonal
 // pitch class.  Sharps only: C C# D D# E F F# G G# A A# B.
@@ -27,7 +27,7 @@ export const MARK_COLORS: Record<string, string> = {
   E: '#e07800', F: '#00a0aa', G: '#7a4a1e', H: '#6a3cc8',
 };
 export const MARK_LETTERS = Object.keys(MARK_COLORS);
-const MARK_FALLBACK = '#404040';
+export const MARK_FALLBACK = '#404040';
 
 export interface SectionMark {
   /** 1-based position of the measure in the score */
@@ -49,6 +49,8 @@ export interface ScoreFacts {
   measures: number;
   /** section marks already drawn in the file (from an earlier part of ours) */
   marks: SectionMark[];
+  /** the instrument the top line is set up for in the file */
+  writtenFor: Key;
 }
 
 export interface PartOptions {
@@ -126,6 +128,30 @@ function keyOf(keySig: string): number | null {
   return found ? Number(found[1]) : null;
 }
 
+/**
+ * How far below what is printed each line of the score sounds, top to bottom:
+ * 0 for a flute, -2 for a Bb clarinet, -14 for a tenor sax.  The file says so
+ * per instrument, and an instrument can have more than one staff.
+ */
+function staffTranspositions(xml: string): Map<string, number> {
+  const found = new Map<string, number>();
+  for (const part of xml.match(/<Part[ >][\s\S]*?<\/Part>/g) || []) {
+    const chromatic = Number(/<transposeChromatic>(-?\d+)</.exec(part)?.[1] ?? 0);
+    for (const staff of part.matchAll(/<Staff id="(\d+)">/g)) found.set(staff[1], chromatic);
+  }
+  return found;
+}
+
+function staffId(staff: string): string {
+  return /^<Staff id="(\d+)">/.exec(staff)![1];
+}
+
+function openingKey(staff: string): number {
+  const opening = /<KeySig>[\s\S]*?<\/KeySig>/.exec(MEASURE_RE.exec(staff)?.[0] || '');
+  MEASURE_RE.lastIndex = 0;
+  return (opening && keyOf(opening[0])) || 0;
+}
+
 /** What the imported score says about itself. */
 export function readScore(xml: string): ScoreFacts {
   const texts: FrameTexts = { title: '', subtitle: '', composer: '', lyricist: '' };
@@ -146,35 +172,46 @@ export function readScore(xml: string): ScoreFacts {
   let fifths = 0;
   let measures = 0;
   const marks: SectionMark[] = [];
+  let writtenFor: Key = 'C';
   let seen = false;
+  const transpositions = staffTranspositions(xml);
   eachMusicStaff(xml, (staff) => {
     if (seen) return staff;
     seen = true;
     const all = staff.match(MEASURE_RE) || [];
     measures = all.length;
-    const opening = /<KeySig>[\s\S]*?<\/KeySig>/.exec(all[0] || '');
-    fifths = (opening && keyOf(opening[0])) || 0;
+    fifths = openingKey(staff);
+    writtenFor = keyOfTransposition(transpositions.get(staffId(staff)) ?? 0);
     all.forEach((measure, i) => {
       const letter = markIn(measure);
       if (letter) marks.push({ measure: i + 1, letter });
     });
     return staff;
   });
-  return { texts, fifths, measures, marks };
+  return { texts, fifths, measures, marks, writtenFor };
 }
 
 // --- building a part -------------------------------------------------------
 
+// The pin, in staff spaces from the first note of the bar.  Its line is two
+// strokes, one over the other: the "|" of a font is as thick as it is tall, so
+// one stroke long enough to reach the disc would be too heavy.
+const PIN_LINE = { size: 28, x: -1.87, y: [1.1, 2.65] };
+const PIN_HEAD = { x: -2.31, y: -3 };
+
 function markElements(letter: string): string {
   const color = colorAttrs(MARK_COLORS[letter] ?? MARK_FALLBACK);
-  // The same two texts the hand-made scores carry: a tall bar at the start of
-  // the section and its letter in a ring on top of it.
+  // A pin: a line down through the staff where the section starts, and its
+  // letter in white on a filled disc on top of it.  They are texts, "|" and the
+  // letter, which is also how a mark is recognised when a part is read back.
+  const stroke = (y: number) =>
+    `<SystemText><minDistance>-999</minDistance><size>${PIN_LINE.size}</size><color ${color}/>` +
+    `<offset x="${PIN_LINE.x}" y="${y}"/><text><font size="${PIN_LINE.size}"/>|</text></SystemText>`;
   return (
-    `<SystemText><minDistance>-999</minDistance><size>34</size><bold>1</bold><color ${color}/>` +
-    `<offset x="-2.06" y="2.39"/><text><b><font size="34"/>|</b></text></SystemText>` +
-    `<SystemText><minDistance>-1.9</minDistance><size>8</size><bold>1</bold><color ${color}/>` +
-    `<offset x="-2.31" y="-3"/><frameType>1</frameType><framePadding>0.4</framePadding>` +
-    `<frameWidth>0.5</frameWidth><frameRound>80</frameRound><frameFgColor ${color}/>` +
+    PIN_LINE.y.map(stroke).join('') +
+    `<SystemText><minDistance>-999</minDistance><size>8</size><bold>1</bold><color r="255" g="255" b="255" a="255"/>` +
+    `<offset x="${PIN_HEAD.x}" y="${PIN_HEAD.y}"/><frameType>2</frameType><framePadding>0.3</framePadding>` +
+    `<frameWidth>0.1</frameWidth><frameFgColor ${color}/><frameBgColor ${color}/>` +
     `<text><b><font size="8"/>${escapeXml(letter)}</b></text></SystemText>`
   );
 }
@@ -234,13 +271,16 @@ export function tidyChordName(name: string): string {
 export function buildPart(xml: string, options: PartOptions): string {
   // A staff set up for a transposing instrument stores sounding pitches and
   // shows them shifted.  Fold that shift into ours and make the staff plain, so
-  // what is stored is what is printed.
-  const chromatic = Number(/<transposeChromatic>(-?\d+)</.exec(xml)?.[1] ?? 0);
-  const semitones = options.semitones - chromatic;
-  const delta = fifthsDelta(semitones);
+  // what is stored is what is printed.  Only the notes are stored that way: its
+  // key signatures and chord symbols are kept as written, so they move by
+  // what was asked for and no more.
+  //
+  // A score can mix instruments (a flute line over a tenor sax line).  What is
+  // asked for is counted from the top line as it is written; every other line
+  // is first brought to read like the top one, so the whole part is in one key.
+  const transpositions = staffTranspositions(xml);
+  let top: number | null = null;
   const spelling = options.piano ? TPC_PIANO : TPC_SHARPS;
-  const opening = readScore(xml).fifths;
-  const chordShift = foldFifths(opening + delta) - opening;
   const marks = new Map(options.marks.map((m) => [m.measure, m.letter]));
 
   let out = xml
@@ -248,19 +288,28 @@ export function buildPart(xml: string, options: PartOptions): string {
     // Line breaks and stem directions copied from the source page fit that
     // page's small noteheads and original key, not ours.
     .replace(/<LayoutBreak>[\s\S]*?<\/LayoutBreak>\s*/g, '')
-    .replace(/<StemDirection>[^<]*<\/StemDirection>\s*/g, '')
-    .replace(/<Note>[\s\S]*?<\/Note>/g, (note) => restyleNote(note, semitones, spelling))
-    .replace(/<KeySig>[\s\S]*?<\/KeySig>/g, (sig) =>
-      sig.replace(/<(accidental|concertKey)>(-?\d+)<\/\1>/g, (_m, tag: string, v: string) =>
-        `<${tag}>${foldFifths(Number(v) + delta)}</${tag}>`))
-    .replace(/<Harmony>[\s\S]*?<\/Harmony>/g, (harmony) =>
-      harmony
-        .replace(/<(root|base)>(-?\d+)<\/\1>/g, (_m, tag: string, v: string) =>
-          `<${tag}>${shiftTpc(Number(v), chordShift)}</${tag}>`)
-        .replace(/<name>([^<]*)<\/name>/, (_m, name: string) => `<name>${tidyChordName(name)}</name>`));
+    .replace(/<StemDirection>[^<]*<\/StemDirection>\s*/g, '');
 
   let framed = false;
-  out = eachMusicStaff(out, (staff, staffIndex) => {
+  out = eachMusicStaff(out, (plain, staffIndex) => {
+    const chromatic = transpositions.get(staffId(plain)) ?? 0;
+    top ??= chromatic;
+    // as written, then to read like the top line, then what was asked for
+    const written = options.semitones + nearestOctave(chromatic - top);
+    const semitones = written - chromatic;
+    const delta = fifthsDelta(written);
+    const opening = openingKey(plain);
+    const chordShift = foldFifths(opening + delta) - opening;
+    const staff = plain
+      .replace(/<Note>[\s\S]*?<\/Note>/g, (note) => restyleNote(note, semitones, spelling))
+      .replace(/<KeySig>[\s\S]*?<\/KeySig>/g, (sig) =>
+        sig.replace(/<(accidental|concertKey)>(-?\d+)<\/\1>/g, (_m, tag: string, v: string) =>
+          `<${tag}>${foldFifths(Number(v) + delta)}</${tag}>`))
+      .replace(/<Harmony>[\s\S]*?<\/Harmony>/g, (harmony) =>
+        harmony
+          .replace(/<(root|base)>(-?\d+)<\/\1>/g, (_m, tag: string, v: string) =>
+            `<${tag}>${shiftTpc(Number(v), chordShift)}</${tag}>`)
+          .replace(/<name>([^<]*)<\/name>/, (_m, name: string) => `<name>${tidyChordName(name)}</name>`));
     let number = 0;
     let body = staff.replace(MEASURE_RE, (measure) => {
       number += 1;
@@ -292,4 +341,14 @@ export function buildPart(xml: string, options: PartOptions): string {
   });
   if (!framed) throw new Error('This file has no staff with music in it.');
   return out;
+}
+
+/** The name of each line of the score, top to bottom ("" where it has none). */
+export function staffNames(xml: string): string[] {
+  const names: string[] = [];
+  for (const part of xml.match(/<Part[ >][\s\S]*?<\/Part>/g) || []) {
+    const name = stripMarkup(/<longName>([^<]*)</.exec(part)?.[1] || /<trackName>([^<]*)</.exec(part)?.[1] || '');
+    for (const _staff of part.match(/<Staff id="\d+">/g) || []) names.push(name);
+  }
+  return names;
 }

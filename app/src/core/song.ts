@@ -1,18 +1,23 @@
 // A song: one imported score plus the choices made about it.  The three parts
 // are always derived from this, never edited one after another.
 
-import { INSTRUMENTS, KEYS, type Key, fifthsDelta, semitonesBetween, stripTitleSuffix, titleSuffix } from './music';
+import {
+  IN_C, PARTS, PART_IDS, type Key, type PartId, fifthsDelta, semitonesBetween, semitonesToC, stripTitleSuffix, titleSuffix,
+} from './music';
 import { packMscz, type BaseScore } from './mscz';
 import { applyHouseStyle, DEFAULT_STAFF_SPACE } from './style';
 import {
   COLLECTIVE_COMPOSER, collectiveSubtitle, lyricistFor, parseKeyText, partFileName, titleCase,
 } from './texts';
+import type { Paint } from './paint';
 import { buildPart, readScore, type FrameTexts, type SectionMark } from './transform';
 
 export type PianoMode = 'c' | 'all' | 'none';
 
 export interface Song {
   id: string;
+  /** SONG_VERSION when it was saved; none on songs older than that */
+  version?: number;
   createdAt: number;
   updatedAt: number;
   /** the file it was imported from */
@@ -30,8 +35,10 @@ export interface Song {
   /** state the key as a relative pair, "Am/C" */
   dual: boolean;
   pianoMode: PianoMode;
-  targets: Key[];
+  targets: PartId[];
   marks: SectionMark[];
+  /** painted bar backgrounds; drawn over the pages, so changing them makes no part again */
+  paint?: Paint;
   /** staff space in inches; songs saved before this could be set have none */
   staffSpace?: number;
   /** opening key signature of the imported score, in fifths */
@@ -41,7 +48,7 @@ export interface Song {
 }
 
 export interface PartPlan {
-  key: Key;
+  key: PartId;
   semitones: number;
   piano: boolean;
   texts: FrameTexts;
@@ -57,10 +64,11 @@ export function newSong(base: BaseScore, sourceName: string, id: string, now: nu
   const name = stripTitleSuffix(facts.texts.title) || fromFile;
   return {
     id,
+    version: SONG_VERSION,
     createdAt: now,
     updatedAt: now,
     sourceName,
-    sourceKey: 'C',
+    sourceKey: facts.writtenFor,
     name: titleCase(name),
     collective: false,
     subtitle: facts.texts.subtitle,
@@ -69,12 +77,20 @@ export function newSong(base: BaseScore, sourceName: string, id: string, now: nu
     minor: keyText.minor ?? false,
     dual: keyText.dual,
     pianoMode: 'c',
-    targets: [...KEYS],
+    targets: [...PART_IDS],
     marks: facts.marks,
     fifths: facts.fifths,
     measures: facts.measures,
     base,
   };
+}
+
+const SONG_VERSION = 2;
+
+/** Bring a stored song up to date: 2 added the score that is always in C. */
+export function upgradeSong(song: Song): Song {
+  if ((song.version ?? 1) >= SONG_VERSION) return song;
+  return { ...song, version: SONG_VERSION, targets: [...song.targets.filter((id) => id !== IN_C), IN_C] };
 }
 
 export const staffSpaceOf = (song: Song): number => song.staffSpace ?? DEFAULT_STAFF_SPACE;
@@ -85,8 +101,8 @@ export function withCollective(song: Song, on: boolean): Song {
   return { ...song, collective: true, subtitle: collectiveSubtitle(song.subtitle), composer: COLLECTIVE_COMPOSER };
 }
 
-export function planPart(song: Song, key: Key): PartPlan {
-  const semitones = semitonesBetween(song.sourceKey, key);
+export function planPart(song: Song, key: PartId): PartPlan {
+  const semitones = key === IN_C ? semitonesToC(song.fifths) : semitonesBetween(song.sourceKey, key);
   const fifths = song.fifths + fifthsDelta(semitones);
   const keep = song.notes.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const lyricist = lyricistFor(keep, fifths, song.minor, song.dual);
@@ -106,7 +122,7 @@ export function planPart(song: Song, key: Key): PartPlan {
 }
 
 /** The finished part as a MuseScore file, ready for the engine to lay out. */
-export function buildPartFile(song: Song, key: Key): Uint8Array {
+export function buildPartFile(song: Song, key: PartId): Uint8Array {
   const plan = planPart(song, key);
   return packMscz({
     mscx: buildPart(song.base.mscx, {
@@ -119,8 +135,13 @@ export function buildPartFile(song: Song, key: Key): Uint8Array {
   });
 }
 
+// Raised when parts made by an earlier version of the app have to be made
+// again: 2 came with the pin mark and with the staves being recorded, 3 with
+// the pin's thicker line.
+const PART_VERSION = 3;
+
 /** Changes whenever a part would come out different, so renders can be reused. */
-export function partFingerprint(song: Song, key: Key): string {
+export function partFingerprint(song: Song, key: PartId): string {
   const plan = planPart(song, key);
-  return JSON.stringify([plan.semitones, plan.piano, plan.texts, song.marks, song.base.mscx.length, INSTRUMENTS[key].label, staffSpaceOf(song)]);
+  return JSON.stringify([plan.semitones, plan.piano, plan.texts, song.marks, song.base.mscx.length, PARTS[key].label, staffSpaceOf(song), PART_VERSION]);
 }
