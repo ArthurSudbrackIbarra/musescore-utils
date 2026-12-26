@@ -68,7 +68,7 @@ export function newSong(base: BaseScore, sourceName: string, id: string, now: nu
     createdAt: now,
     updatedAt: now,
     sourceName,
-    sourceKey: 'C',
+    sourceKey: facts.writtenFor,
     name: titleCase(name),
     collective: false,
     subtitle: facts.texts.subtitle,

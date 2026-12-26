@@ -68,6 +68,15 @@ export function semitonesBetween(from: Key, to: Key): number {
   return nearestOctave(INSTRUMENTS[to].offset - INSTRUMENTS[from].offset);
 }
 
+/**
+ * The instrument a line is written for, from how far below the page it sounds
+ * (a tenor sax: -14).  Anything but a Bb or an Eb instrument counts as C.
+ */
+export function keyOfTransposition(chromatic: number): Key {
+  const below = mod(-chromatic, 12);
+  return below === 2 ? 'Bb' : below === 9 ? 'Eb' : 'C';
+}
+
 /** Semitones to move a score with this key signature so that it has none. */
 export function semitonesToC(fifths: number): number {
   return nearestOctave(-7 * fifths);

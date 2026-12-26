@@ -222,6 +222,44 @@ describe('a staff set up for a transposing instrument', () => {
     expect(made).toContain('<pitch>69</pitch>');
     expect(readScore(made).fifths).toBe(2);
     expect(made).toContain('<root>15</root>');
+    expect(readScore(bb).writtenFor).toBe('Bb');
+    expect(newSong({ mscx: bb, mss: '' }, 'x.mxl', 'id', 0).sourceKey).toBe('Bb');
+  });
+
+  // Flute over tenor sax over alto sax, all three playing the same D E:
+  // each is printed in its own key, and stored as it sounds.
+  const line = (id: number, key: number, pitches: number[]) => `<Staff id="${id}"><Measure><voice>
+    <KeySig><accidental>${key}</accidental></KeySig><TimeSig><sigN>2</sigN><sigD>4</sigD></TimeSig>
+    ${pitches.map((p) => `<Chord><durationType>quarter</durationType><Note><pitch>${p}</pitch><tpc>16</tpc><tpc2>18</tpc2></Note></Chord>`).join('')}
+    </voice></Measure></Staff>`;
+  const player = (id: number, chromatic: number) => `<Part><Staff id="${id}"><StaffType group="pitched"/></Staff>
+    <Instrument>${chromatic ? `<transposeChromatic>${chromatic}</transposeChromatic>` : ''}</Instrument></Part>`;
+  const mixed = (order: number[]) => {
+    const all = [{ chromatic: 0, key: 2, pitches: [74, 76] }, { chromatic: -14, key: 4, pitches: [62, 64] }, { chromatic: -9, key: 5, pitches: [62, 64] }];
+    const lines = order.map((i) => all[i]);
+    return `<museScore version="4.00"><Score>${lines.map((l, i) => player(i + 1, l.chromatic)).join('')}
+      ${lines.map((l, i) => line(i + 1, l.key, l.pitches)).join('')}</Score></museScore>`;
+  };
+  const read = (made: string) => (made.match(/<Staff id="\d+"><(?:VBox|Measure)[\s\S]*?<\/Staff>/g) || []).map((staff) => ({
+    key: Number(/<accidental>(-?\d+)</.exec(staff)![1]),
+    pitches: [...staff.matchAll(/<pitch>(\d+)</g)].map((p) => Number(p[1])),
+  }));
+
+  it('brings every line of a mixed score to read like the top one', () => {
+    const made = buildPart(mixed([0, 1, 2]), { semitones: 0, piano: false, texts, marks: [] });
+    expect(read(made)).toEqual([0, 1, 2].map(() => ({ key: 2, pitches: [74, 76] })));
+    expect(made).not.toContain('transposeChromatic');
+    // a tone up for a Bb instrument: all three lines in E
+    expect(read(buildPart(mixed([0, 1, 2]), { semitones: 2, piano: false, texts, marks: [] })))
+      .toEqual([0, 1, 2].map(() => ({ key: 4, pitches: [76, 78] })));
+  });
+  it('counts from the top line as it is printed, whatever instrument that is', () => {
+    // tenor sax on top: its E F# is what the song is "written for Bb" as
+    const song = newSong({ mscx: mixed([1, 0, 2]), mss: '' }, 'x.mxl', 'id', 0);
+    expect([song.sourceKey, song.fifths]).toEqual(['Bb', 4]);
+    expect(read(unpackMscz(buildPartFile(song, 'Bb')).mscx)).toEqual([0, 1, 2].map(() => ({ key: 4, pitches: [76, 78] })));
+    expect(read(unpackMscz(buildPartFile(song, 'C')).mscx)).toEqual([0, 1, 2].map(() => ({ key: 2, pitches: [74, 76] })));
+    expect(read(unpackMscz(buildPartFile(song, 'Tom C')).mscx)).toEqual([0, 1, 2].map(() => ({ key: 0, pitches: [72, 74] })));
   });
 });
 

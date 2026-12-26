@@ -78,7 +78,7 @@ export function ExportSheet({ song, active, parts, onClose }: {
           disabled={!allReady}
           onClick={() => save([zipByKey(ready.map((row) => ({ key: row.key, files: [pdfOf(row), msczOf(row)] })), `${song.name}.zip`)])}
         >
-          Save everything as one zip, a folder per key
+          Save all as one zip, a folder per key
         </button>
         {note && <p class="status" role="status">{note}</p>}
         <div class="row end">
