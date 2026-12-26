@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { IN_C, INSTRUMENTS, PARTS, semitonesBetween, type PartId } from '../core/music';
-import { buildPartFile, partFingerprint, planPart, staffSpaceOf, upgradeSong, type Song } from '../core/song';
+import { buildPartFile, partFingerprint, planPart, playChordsOf, playSpeedOf, staffSpaceOf, upgradeSong, type Song } from '../core/song';
 import { laneCount, paintRects, paintStrength, type Paint, type PaintRect } from '../core/paint';
 import { MARK_COLORS, MARK_LETTERS, staffNames } from '../core/transform';
 import { renderPart } from '../engine/engine';
@@ -29,6 +29,8 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   const [tool, setTool] = useState<'size' | 'paint' | 'play' | null>(null);
   // the measure tapped while the player is open: it plays from there
   const [jump, setJump] = useState<{ measure: number; stamp: number } | null>(null);
+  // the player's speed under the finger, while its slider is being moved
+  const [speedPreview, setSpeedPreview] = useState<number | null>(null);
   // the paint strength under the finger, while its slider is being moved
   const [strengthPreview, setStrengthPreview] = useState<number | null>(null);
   const viewer = useRef<HTMLElement>(null);
@@ -173,7 +175,7 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
               <button aria-label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.5))}>+</button>
             </span>
             {tool !== 'size' && (
-              <p class="hint center">{tool === 'play' ? 'Tap a measure to play from there.' : 'Tap a measure to start a section there or to paint it.'}</p>
+              <p class="hint center">{tool === 'play' ? 'Tap a measure to play from there.' : 'Tap a measure to mark, paint or play from it.'}</p>
             )}
           </>
         ) : (
@@ -183,7 +185,16 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
 
       {picked !== null && (
         <div class="sheet marks" role="dialog" aria-label={`Measure ${picked}`}>
-          <p>Measure {picked}: a section starts here</p>
+          <div class="spread">
+            <p><b>Measure {picked}</b></p>
+            {current && part?.playback && (
+              <button class="from-here" onClick={() => { setJump({ measure: picked, stamp: Date.now() }); setPicked(null); setTool('play'); }}>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3.5 2.3v11.4a.7.7 0 0 0 1.1.6l8.7-5.7a.7.7 0 0 0 0-1.2L4.6 1.7a.7.7 0 0 0-1.1.6Z" /></svg>
+                Play from here
+              </button>
+            )}
+          </div>
+          <p>A section starts here</p>
           <div class="letters">
             {MARK_LETTERS.map((letter) => (
               <button
@@ -232,7 +243,17 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
           staff={part.staves?.[0]?.height ?? part.measures[0]?.height ?? 0}
           stage={() => viewer.current}
           jump={jump}
-          onClose={() => setTool(null)}
+          onJumped={() => setJump(null)}
+          // Speed and chords are the song's, not the part's: they stay as set
+          // from one part to the next and the next time the song is opened.
+          speed={speedPreview ?? playSpeedOf(song)}
+          chords={playChordsOf(song)}
+          onSpeed={(value, settled) => {
+            setSpeedPreview(settled ? null : value);
+            if (settled && value !== playSpeedOf(song)) update({ ...song, player: { ...song.player, speed: value } });
+          }}
+          onChords={(on) => update({ ...song, player: { ...song.player, chords: on } })}
+          onClose={() => { setSpeedPreview(null); setTool(null); }}
         />
       )}
 

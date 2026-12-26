@@ -41,6 +41,8 @@ export interface Song {
   paint?: Paint;
   /** staff space in inches; songs saved before this could be set have none */
   staffSpace?: number;
+  /** how the song is played back, as last set in the player; the same for all its parts */
+  player?: { speed?: number; chords?: boolean };
   /** opening key signature of the imported score, in fifths */
   fifths: number;
   measures: number;
@@ -94,6 +96,18 @@ export function upgradeSong(song: Song): Song {
 }
 
 export const staffSpaceOf = (song: Song): number => song.staffSpace ?? DEFAULT_STAFF_SPACE;
+
+/** The player's speed, as a share of the written tempo. */
+export const MIN_PLAY_SPEED = 0.4;
+export const MAX_PLAY_SPEED = 1.5;
+/** A speed within the player's limits and a whole number of percent; the written tempo when it is no number. */
+export function playSpeed(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 1;
+  return Math.min(MAX_PLAY_SPEED, Math.max(MIN_PLAY_SPEED, Math.round(value * 100) / 100));
+}
+/** The speed this song was last played at, and whether its chords were heard. */
+export const playSpeedOf = (song: Song): number => playSpeed(song.player?.speed);
+export const playChordsOf = (song: Song): boolean => song.player?.chords ?? true;
 
 /** Switch the collective-composition texts on, keeping the subtitle's date. */
 export function withCollective(song: Song, on: boolean): Song {
