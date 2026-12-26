@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { PARTS, type PartId } from '../core/music';
+import { IN_C, INSTRUMENTS, PARTS, semitonesBetween, type PartId } from '../core/music';
 import { buildPartFile, partFingerprint, planPart, staffSpaceOf, upgradeSong, type Song } from '../core/song';
 import { PAINT_STRENGTH, laneCount, paintRects, type Paint, type PaintRect } from '../core/paint';
 import { MARK_COLORS, MARK_LETTERS, staffNames } from '../core/transform';
@@ -7,6 +7,7 @@ import { renderPart } from '../engine/engine';
 import { getPart, getSong, savePart, saveSong, type StoredPart } from '../store/db';
 import { ExportSheet } from './ExportSheet';
 import { PaintBar, Swatches } from './PaintBar';
+import { PlayerBar } from './PlayerBar';
 import { SettingsSheet } from './SettingsSheet';
 import { StaffSpaceBar } from './StaffSpaceBar';
 
@@ -24,7 +25,10 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   const [sheet, setSheet] = useState<'settings' | 'export' | null>(fresh ? 'settings' : null);
   const [picked, setPicked] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
-  const [tool, setTool] = useState<'size' | 'paint' | null>(null);
+  const [tool, setTool] = useState<'size' | 'paint' | 'play' | null>(null);
+  // the measure tapped while the player is open: it plays from there
+  const [jump, setJump] = useState<{ measure: number; stamp: number } | null>(null);
+  const viewer = useRef<HTMLElement>(null);
   const run = useRef(0);
   const latest = useRef<Parts>({});
   latest.current = parts;
@@ -141,22 +145,32 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
 
       {error && <p class="error" role="alert">Could not make this part: {error}</p>}
 
-      <main class="viewer">
+      <main class="viewer" ref={viewer}>
         {part ? (
           <>
             {!current && <p class="status">Updating…</p>}
-            <Pages part={part} zoom={zoom} picked={picked} paint={current ? rectsFor(active) : []} onPick={(measure) => { setTool(null); setPicked(measure); }} />
+            <Pages part={part} zoom={zoom} picked={picked} paint={current ? rectsFor(active) : []} onPick={(measure) => {
+              if (tool === 'play') setJump({ measure, stamp: Date.now() });
+              else { setTool(null); setPicked(measure); }
+            }} />
             {tool === null && picked === null && (
               <span class="tools">
                 <button onClick={() => setTool('size')}>Staff space</button>
                 <button onClick={() => setTool('paint')}>Paint</button>
+                {part.playback && (
+                  <button class="icon" aria-label="Play" onClick={() => { setJump(null); setTool('play'); }}>
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3.5 2.3v11.4a.7.7 0 0 0 1.1.6l8.7-5.7a.7.7 0 0 0 0-1.2L4.6 1.7a.7.7 0 0 0-1.1.6Z" /></svg>
+                  </button>
+                )}
               </span>
             )}
             <span class="zoom">
               <button aria-label="Zoom out" disabled={zoom <= 1} onClick={() => setZoom((z) => Math.max(1, z - 0.5))}>−</button>
               <button aria-label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.5))}>+</button>
             </span>
-            {tool !== 'size' && <p class="hint center">Tap a measure to start a section there or to paint it.</p>}
+            {tool !== 'size' && (
+              <p class="hint center">{tool === 'play' ? 'Tap a measure to play from there.' : 'Tap a measure to start a section there or to paint it.'}</p>
+            )}
           </>
         ) : (
           <p class="empty">{confirmed ? (error ? '' : `Making the ${PARTS[active].label} part…`) : 'Check the settings to make the parts.'}</p>
@@ -195,6 +209,23 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
           lanes={part ? lanesOf(part) : []}
           sections={song.marks.length > 0}
           onChange={(next) => update({ ...song, paint: next })}
+          onClose={() => setTool(null)}
+        />
+      )}
+
+      {tool === 'play' && part?.playback && (
+        <PlayerBar
+          key={`${part.id}:${part.fingerprint}`}
+          playback={part.playback}
+          // An instrument's part is heard as that instrument sounds it, so the
+          // three of them sound the same and can be played along with.
+          transpose={active === IN_C ? 0 : semitonesBetween(active, 'C')}
+          note={active === IN_C || active === 'C' ? '' : `Heard as a ${INSTRUMENTS[active].key} instrument sounds it.`}
+          pageWidth={part.pageWidth}
+          pageHeight={part.pageHeight}
+          staff={part.staves?.[0]?.height ?? part.measures[0]?.height ?? 0}
+          stage={() => viewer.current}
+          jump={jump}
           onClose={() => setTool(null)}
         />
       )}
@@ -287,6 +318,7 @@ function Pages({ part, zoom, picked, paint, onPick }: {
                 onClick={() => onPick(m.measure)}
               />
             ))}
+            <span class="playhead" hidden />
           </div>
         ))}
       </div>

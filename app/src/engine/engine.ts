@@ -6,14 +6,22 @@
 // so nothing is ever freed - the whole worker goes instead.
 
 import { inputFormat, unpackMscz, type BaseScore } from '../core/mscz';
+import { readMidi } from '../core/midi';
 import { findStaves, type Box, type MeasureSpot } from '../core/paint';
+import { buildPlayback, chordChannels, type Playback } from '../core/playback';
 
 interface EngineScore {
   npages(): Promise<number>;
   saveMsc(format: 'mscz' | 'mscx'): Promise<Uint8Array>;
   savePdf(): Promise<Uint8Array>;
   saveSvg(page: number, drawPageBackground: boolean): Promise<string>;
-  measurePositions(): Promise<{ elements: { id: number; page: number; x: number; y: number; sx: number; sy: number }[] }>;
+  measurePositions(): Promise<{
+    elements: { id: number; page: number; x: number; y: number; sx: number; sy: number }[];
+    /** when each measure starts, in milliseconds, repeats played out */
+    events: { elid: number; position: number }[];
+  }>;
+  saveXml(): Promise<string>;
+  saveMidi(expandRepeats: boolean, exportRpns: boolean): Promise<Uint8Array>;
   destroy(soft: boolean): void;
 }
 interface EngineApi {
@@ -34,6 +42,8 @@ export interface Rendering {
   measures: MeasureBox[];
   /** every staff on every page; parts stored before bars could be painted have none */
   staves?: Box[];
+  /** the notes to play and the playhead's path; missing when the engine could not give them */
+  playback?: Playback;
 }
 
 function api(): EngineApi {
@@ -65,6 +75,15 @@ export async function importMusicXml(bytes: Uint8Array): Promise<BaseScore> {
   }
 }
 
+/** How wide a notehead is drawn, in page units: the glyph is 35.8 wide before it is scaled. */
+export function noteheadWidth(pages: string[]): number {
+  for (const page of pages) {
+    const scale = /<path class="Note"[^>]*transform="matrix\(([\d.]+),/.exec(page);
+    if (scale) return Number(scale[1]) * 35.8;
+  }
+  return 0;
+}
+
 /** Lay out a finished part and print it. */
 export async function renderPart(mscz: Uint8Array): Promise<Rendering> {
   const score = await open('mscz', mscz);
@@ -76,15 +95,26 @@ export async function renderPart(mscz: Uint8Array): Promise<Rendering> {
     for (let page = 0; page < count; page++) pages.push(await score.saveSvg(page, true));
     const positions = await score.measurePositions();
     const box = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(pages[0]);
+    const measures = positions.elements.map((e) => ({
+      measure: e.id + 1, page: e.page, x: e.x, y: e.y, width: e.sx, height: e.sy,
+    }));
+    // Last, and allowed to fail: a part that cannot be played can still be read.
+    let playback: Playback | undefined;
+    try {
+      const starts = positions.events.map((e) => ({ measure: e.elid + 1, time: e.position / 1000 }));
+      const midi = readMidi(await score.saveMidi(true, true));
+      playback = buildPlayback(midi, chordChannels(unpackMscz(mscz).mscx), measures, starts, await score.saveXml(), noteheadWidth(pages) / 2);
+    } catch (cause) {
+      console.warn('This part cannot be played:', cause);
+    }
     return {
       pdf,
       pages,
       pageWidth: box ? Number(box[1]) : 3060,
       pageHeight: box ? Number(box[2]) : 3960,
-      measures: positions.elements.map((e) => ({
-        measure: e.id + 1, page: e.page, x: e.x, y: e.y, width: e.sx, height: e.sy,
-      })),
+      measures,
       staves: findStaves(pages),
+      playback,
     };
   } finally {
     score.destroy(false);

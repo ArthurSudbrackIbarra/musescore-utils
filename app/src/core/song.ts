@@ -138,7 +138,7 @@ export function buildPartFile(song: Song, key: PartId): Uint8Array {
 // Raised when parts made by an earlier version of the app have to be made
 // again: 2 came with the pin mark and with the staves being recorded, 3 with
 // the pin's thicker line.
-const PART_VERSION = 3;
+const PART_VERSION = 4;
 
 /** Changes whenever a part would come out different, so renders can be reused. */
 export function partFingerprint(song: Song, key: PartId): string {

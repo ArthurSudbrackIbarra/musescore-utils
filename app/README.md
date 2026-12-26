@@ -46,7 +46,18 @@ Pictures of it, and an example tune to try it with, are on the
    in MuseScore. A smaller one fits more measures on a line and can bring a
    score back to one page. The parts are made again as you change it, and the
    bar says how many pages the one on screen takes. It starts at 0.067 in.
-7. **Export**: share or download one PDF or all of them, save a part as a
+7. **Play** (the triangle under the score) plays the part on screen, and a blue
+   playhead moves over the score with the music: it stands on each note as that
+   note sounds and follows the repeats.
+   - *Tap a measure* to play from there.
+   - *Speed* goes from 40% to 150% of the written tempo. A score with no tempo
+     mark plays at 120 quarter notes a minute.
+   - *Chords* turns the chord symbols on and off.
+   - The Bb and Eb parts are heard as those instruments sound them, not as they
+     are printed, so all three sound the same and you can play along. Tom C is
+     heard as printed.
+   - The screen stays on while it plays.
+8. **Export**: share or download one PDF or all of them, save a part as a
    MuseScore file to fix something on the desktop, or save everything as one zip
    with a folder per key (`Dó`, `Si Bemol`, `Mi Bemol`, `Tom C`).
 
@@ -91,6 +102,13 @@ MusicXML ──▶ engine: import ──▶ base score (.mscx + style)      kept
 - Transposition is done here, not by the engine: every note moves by the same
   number of semitones and takes the one spelling its pitch has, key signatures
   and chord symbols move by the matching number of fifths.
+- **Playback** needs no sound files. When a part is laid out the engine also
+  exports it as MIDI (when every note sounds, repeats played out) and as
+  MusicXML (where every note sits in its measure). Together with where and when
+  each measure starts, that gives the playhead a path that passes through every
+  note at the moment it sounds. The notes are played by the browser's own
+  synthesiser, and the playhead reads the same audio clock, less the time the
+  sound takes to leave the device.
 
 | file | job |
 | --- | --- |
@@ -99,10 +117,13 @@ MusicXML ──▶ engine: import ──▶ base score (.mscx + style)      kept
 | `src/core/transform.ts` | everything done to the score's XML |
 | `src/core/style.ts` | the house style (page, spacing, the big noteheads) and the staff space |
 | `src/core/paint.ts` | where the painted bars go, worked out from where the engine put the bars and staves |
+| `src/core/midi.ts` | reading the notes out of the MIDI file the engine writes |
+| `src/core/playback.ts` | the notes to play and the path of the playhead |
 | `src/core/pdf.ts` | drawing the paint into an exported PDF (with pdf-lib, loaded only then) |
 | `src/core/song.ts` | a song and the plan for each of its parts |
 | `src/engine/engine.ts` | talking to the engine |
 | `src/store/db.ts` | songs and renderings on the device (IndexedDB) |
+| `src/ui/player.ts` | playing the notes on the audio clock (Web Audio) |
 | `src/ui/` | the screens |
 
 ## Running it
@@ -171,6 +192,9 @@ repository for free): build with `npm run build` and serve `dist/`.
   MusicXML and import it again.
 - Courtesy accidentals added by hand in the source are dropped; accidentals are
   worked out again for each part.
+- The sound is made by the browser, a plain tone for the melody and a softer one
+  for the chords, not a recording of an instrument. Dynamics, articulations and
+  a tempo that changes inside a measure are not followed.
 - Receiving a file through Android's share sheet is not implemented. Use the
   *Import MusicXML* button.
 

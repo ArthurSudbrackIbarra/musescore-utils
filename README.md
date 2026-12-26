@@ -26,6 +26,9 @@ server and no account, and a score never leaves the phone.
   the bar in every part.
 - **Paint.** A pale colour behind the bars, to find your place at a glance: a
   whole section, a single bar, or a whole line when the score has several.
+- **Listen.** The app plays the part, chords included, while a playhead moves
+  over the score in time with the music. Tap a bar to play from there, and slow
+  it down to learn a passage.
 - **Page size.** One slider makes everything bigger or smaller, so a tune can be
   brought back to one page.
 - **Export.** Share or download the PDFs, one or all four, or save the parts as
@@ -45,11 +48,11 @@ The opening of the same tune, as each part prints it:
 
 ### In the app
 
-| Your songs | Check before making the parts | A part |
+| Check before making the parts | A part | Tap a bar: a section or a colour |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/library.png" width="250" alt="The library, with the button to import a MusicXML file and two songs"> | <img src="docs/screenshots/settings.png" width="250" alt="The settings of a song: its name, the instrument it is written for, and the parts to make"> | <img src="docs/screenshots/score.png" width="250" alt="The C part of a song, with a tab for each of the four parts"> |
-| **Tap a bar: a section or a colour** | **Paint whole lines** | **Export** |
-| <img src="docs/screenshots/bar.png" width="250" alt="A bar is selected; below it, the letters A to H to start a section there and eight colours to paint the bar"> | <img src="docs/screenshots/lines.png" width="250" alt="A score with three lines; the first is painted blue and the third orange, each chosen from a row of colours next to the line's name"> | <img src="docs/screenshots/export.png" width="250" alt="The export sheet: share or download one PDF or all four, save a MuseScore file, or save everything as one zip"> |
+| <img src="docs/screenshots/settings.png" width="250" alt="The settings of a song: its name, the instrument it is written for, and the parts to make"> | <img src="docs/screenshots/score.png" width="250" alt="The C part of a song, with a tab for each of the four parts"> | <img src="docs/screenshots/bar.png" width="250" alt="A bar is selected; below it, the letters A to H to start a section there and eight colours to paint the bar"> |
+| **Listen, with a playhead on the score** | **Paint whole lines** | **Export** |
+| <img src="docs/screenshots/play.png" width="250" alt="The part while it plays: a blue line stands on the note being heard, and below are pause, the measure being played, the speed and a switch for the chords"> | <img src="docs/screenshots/lines.png" width="250" alt="A score with three lines; the first is painted blue and the third orange, each chosen from a row of colours next to the line's name"> | <img src="docs/screenshots/export.png" width="250" alt="The export sheet: share or download one PDF or all four, save a MuseScore file, or save everything as one zip"> |
 
 ### Trying it
 

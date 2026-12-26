@@ -12,7 +12,9 @@ import { describe, expect, it } from 'vitest';
 import { inputFormat, unpackMscz } from '../src/core/mscz';
 import { PART_IDS } from '../src/core/music';
 import { PAINT_COLORS, findStaves, laneCount, paintRects, type Layout } from '../src/core/paint';
+import { readMidi } from '../src/core/midi';
 import { paintPdf } from '../src/core/pdf';
+import { buildPlayback, chordChannels } from '../src/core/playback';
 import { buildPartFile, newSong, planPart, withCollective } from '../src/core/song';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -69,6 +71,28 @@ describe.skipIf(inputs.length === 0)('renders local scores with the real engine'
         const painted = await paintPdf(pdf, rects, 3060);
         expect(new TextDecoder('latin1').decode(painted.slice(0, 5))).toBe('%PDF-');
         writeFileSync(`${stem} painted.pdf`, painted);
+
+        // Playback: the playhead's path meets the notes, in place and in time.
+        const starts = positions.events.map((e: { elid: number; position: number }) => ({ measure: e.elid + 1, time: e.position / 1000 }));
+        const midi = readMidi(await part.saveMidi(true, true));
+        const playback = buildPlayback(midi, chordChannels(unpackMscz(buildPartFile(song, key)).mscx), layout.measures, starts, await part.saveXml());
+        expect(playback.frames.length).toBeGreaterThan(song.measures);
+        expect(playback.frames.every((f, i, all) => i === 0 || f.time >= all[i - 1].time)).toBe(true);
+        const drawn = drawings.map((svg) => [...svg.matchAll(/<path class="(?:Note|Rest)"[^>]*transform="matrix\([\d.]+,0,0,[\d.]+,([\d.]+),([\d.]+)\)"/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) })));
+        const boxes = new Map(layout.measures.map((m) => [m.measure, m]));
+        let worstPlace = 0;
+        let placed = 0;
+        for (const frame of playback.frames) {
+          if (frame.x === boxes.get(frame.measure)!.x) continue; // a measure-long rest: the playhead starts at the barline
+          const near = Math.min(...drawn[frame.page].filter((d) => d.y > frame.y - frame.height && d.y < frame.y + 2 * frame.height).map((d) => Math.abs(d.x - frame.x)));
+          worstPlace = Math.max(worstPlace, near);
+          placed++;
+        }
+        const melody = playback.notes.filter((n) => !n.chord);
+        const worstTime = Math.max(...melody.map((n) => Math.min(...playback.frames.map((f) => Math.abs(f.time - n.time)))));
+        console.log(`  playback: ${playback.notes.length} notes (${playback.notes.length - melody.length} of chords), ${playback.frames.length} frames (${placed} on a note or rest), ${playback.duration.toFixed(2)} s; furthest from a drawn note ${worstPlace.toFixed(2)} units, from a note's time ${(worstTime * 1000).toFixed(2)} ms`);
+        expect(worstPlace).toBeLessThan(4);
+        expect(worstTime).toBeLessThan(0.002);
       }
       console.log(`  ${key}: ${plan.texts.title} | ${plan.tom} | ${pages} page(s) | ${plan.fileName}`);
     }
