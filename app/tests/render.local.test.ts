@@ -68,7 +68,7 @@ describe.skipIf(inputs.length === 0)('renders local scores with the real engine'
         const lanes = laneCount(layout) > 1 ? { C: { 0: PAINT_COLORS[1].hex, 1: PAINT_COLORS[5].hex } } : {};
         const rects = paintRects(layout, { sections: true, bars: { 3: PAINT_COLORS[7].hex }, lanes }, song.marks, 'C');
         expect(rects.length).toBeGreaterThan(0);
-        const painted = await paintPdf(pdf, rects, 3060);
+        const painted = await paintPdf(pdf, rects, 3060, 0.07);
         expect(new TextDecoder('latin1').decode(painted.slice(0, 5))).toBe('%PDF-');
         writeFileSync(`${stem} painted.pdf`, painted);
 

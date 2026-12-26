@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { IN_C, INSTRUMENTS, PARTS, semitonesBetween, type PartId } from '../core/music';
 import { buildPartFile, partFingerprint, planPart, staffSpaceOf, upgradeSong, type Song } from '../core/song';
-import { PAINT_STRENGTH, laneCount, paintRects, type Paint, type PaintRect } from '../core/paint';
+import { laneCount, paintRects, paintStrength, type Paint, type PaintRect } from '../core/paint';
 import { MARK_COLORS, MARK_LETTERS, staffNames } from '../core/transform';
 import { renderPart } from '../engine/engine';
 import { getPart, getSong, savePart, saveSong, type StoredPart } from '../store/db';
 import { ExportSheet } from './ExportSheet';
 import { PaintBar, Swatches } from './PaintBar';
+import { usualPaintStrength } from './prefs';
 import { PlayerBar } from './PlayerBar';
 import { SettingsSheet } from './SettingsSheet';
 import { StaffSpaceBar } from './StaffSpaceBar';
@@ -28,6 +29,8 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   const [tool, setTool] = useState<'size' | 'paint' | 'play' | null>(null);
   // the measure tapped while the player is open: it plays from there
   const [jump, setJump] = useState<{ measure: number; stamp: number } | null>(null);
+  // the paint strength under the finger, while its slider is being moved
+  const [strengthPreview, setStrengthPreview] = useState<number | null>(null);
   const viewer = useRef<HTMLElement>(null);
   const run = useRef(0);
   const latest = useRef<Parts>({});
@@ -89,6 +92,7 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   const markHere = picked === null ? undefined : song.marks.find((m) => m.measure === picked);
 
   const paint: Paint = song.paint ?? {};
+  const strength = paintStrength(paint, usualPaintStrength());
   const rectsFor = (key: PartId): PaintRect[] => {
     const made = parts[key];
     return made ? paintRects({ measures: made.measures, staves: made.staves ?? [] }, song.paint, song.marks, key) : [];
@@ -149,7 +153,7 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
         {part ? (
           <>
             {!current && <p class="status">Updating…</p>}
-            <Pages part={part} zoom={zoom} picked={picked} paint={current ? rectsFor(active) : []} onPick={(measure) => {
+            <Pages part={part} zoom={zoom} picked={picked} paint={current ? rectsFor(active) : []} strength={strengthPreview ?? strength} onPick={(measure) => {
               if (tool === 'play') setJump({ measure, stamp: Date.now() });
               else { setTool(null); setPicked(measure); }
             }} />
@@ -208,8 +212,10 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
           part={active}
           lanes={part ? lanesOf(part) : []}
           sections={song.marks.length > 0}
+          strength={strength}
+          onPreview={setStrengthPreview}
           onChange={(next) => update({ ...song, paint: next })}
-          onClose={() => setTool(null)}
+          onClose={() => { setStrengthPreview(null); setTool(null); }}
         />
       )}
 
@@ -260,7 +266,7 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
         <ExportSheet
           song={song}
           active={active}
-          parts={song.targets.map((key) => ({ key, plan: planPart(song, key), part: parts[key], current: parts[key]?.fingerprint === partFingerprint(song, key), paint: rectsFor(key) }))}
+          parts={song.targets.map((key) => ({ key, plan: planPart(song, key), part: parts[key], current: parts[key]?.fingerprint === partFingerprint(song, key), paint: rectsFor(key), strength }))}
           onClose={() => setSheet(null)}
         />
       )}
@@ -268,8 +274,8 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   );
 }
 
-function Pages({ part, zoom, picked, paint, onPick }: {
-  part: StoredPart; zoom: number; picked: number | null; paint: PaintRect[]; onPick: (measure: number) => void;
+function Pages({ part, zoom, picked, paint, strength, onPick }: {
+  part: StoredPart; zoom: number; picked: number | null; paint: PaintRect[]; strength: number; onPick: (measure: number) => void;
 }) {
   const urls = useMemo(
     () => part.pages.map((svg) => URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))),
@@ -298,7 +304,7 @@ function Pages({ part, zoom, picked, paint, onPick }: {
                   // a radius in percent is taken of each side on its own, so both are given
                   borderRadius: `${percent(r.radius, r.width)} / ${percent(r.radius, r.height)}`,
                   background: r.color,
-                  opacity: PAINT_STRENGTH,
+                  opacity: strength,
                 }}
               />
             ))}

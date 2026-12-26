@@ -14,6 +14,8 @@ interface Row {
   current: boolean;
   /** the painted bars of this part, to be drawn into its PDF */
   paint: PaintRect[];
+  /** how much of the paint's colour shows, 0 to 1 */
+  strength: number;
 }
 
 const msczOf = (row: Row): OutFile => ({ name: `${row.plan.fileName}.mscz`, type: MSCZ, bytes: row.part!.mscz });
@@ -29,11 +31,11 @@ export function ExportSheet({ song, active, parts, onClose }: {
   // The PDFs with the paint on them are made as the sheet opens, not on a tap:
   // sharing has to follow the tap at once or the browser refuses it.
   const [pdfs, setPdfs] = useState<Partial<Record<PartId, Uint8Array>>>({});
-  const stamp = ready.map((row) => row.part!.fingerprint + JSON.stringify(row.paint)).join('|');
+  const stamp = ready.map((row) => row.part!.fingerprint + row.strength + JSON.stringify(row.paint)).join('|');
   useEffect(() => {
     let stale = false;
     setPdfs({});
-    Promise.all(ready.map(async (row) => [row.key, await paintPdf(row.part!.pdf, row.paint, row.part!.pageWidth)] as const))
+    Promise.all(ready.map(async (row) => [row.key, await paintPdf(row.part!.pdf, row.paint, row.part!.pageWidth, row.strength)] as const))
       .then((made) => { if (!stale) setPdfs(Object.fromEntries(made)); })
       .catch((e: Error) => { if (!stale) setNote(`The PDFs could not be made: ${e.message || e}`); });
     return () => { stale = true; };

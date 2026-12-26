@@ -39,7 +39,13 @@ Pictures of it, and an example tune to try it with, are on the
      part, so the flute part can show a different line from the sax parts.
 
    A bar painted by hand wins over its section, and a painted line keeps
-   its own colour. Paint shows in the app and in the PDFs. A MuseScore file
+   its own colour.
+
+   *Colour strength*, a slider under **Paint**, sets how much of the colour
+   shows, from 2% to 50% (7% to begin with). It is kept with the song, and a
+   song where you never moved it takes the strength you chose last.
+
+   Paint shows in the app and in the PDFs, at the same strength. A MuseScore file
    cannot carry it: MuseScore has no bar background.
 6. **Staff space** (the button under the score) makes everything on the page
    bigger or smaller, the same setting as *Format → Page settings → Staff space*

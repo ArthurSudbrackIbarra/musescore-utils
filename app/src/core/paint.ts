@@ -8,8 +8,10 @@
 import type { PartId } from './music';
 import { MARK_COLORS, MARK_FALLBACK, type SectionMark } from './transform';
 
-/** How much of the colour shows: 7 %, the rest is the paper. */
+/** How much of the colour shows unless the user chose otherwise: 7 %, the rest is the paper. */
 export const PAINT_STRENGTH = 0.07;
+export const MIN_PAINT_STRENGTH = 0.02;
+export const MAX_PAINT_STRENGTH = 0.5;
 
 export const PAINT_COLORS: { name: string; hex: string }[] = [
   { name: 'Yellow', hex: '#e6b400' },
@@ -32,6 +34,19 @@ export interface Paint {
   bars?: Record<number, string>;
   /** the painted lines, chosen for each part */
   lanes?: Partial<Record<PartId, Lanes>>;
+  /** how much of the colour shows, 0 to 1; unset until the user chooses */
+  strength?: number;
+}
+
+/**
+ * How much of the colour shows for this paint: what the song has, else `usual`
+ * (what the user chose last, anywhere), else the default.  Always within the
+ * limits and a whole number of percent.
+ */
+export function paintStrength(paint: Paint | undefined, usual?: number): number {
+  const wanted = paint?.strength ?? usual ?? PAINT_STRENGTH;
+  if (!Number.isFinite(wanted)) return PAINT_STRENGTH;
+  return Math.round(Math.min(MAX_PAINT_STRENGTH, Math.max(MIN_PAINT_STRENGTH, wanted)) * 100) / 100;
 }
 
 /** A rectangle on a page, in the units of the page drawing. */

@@ -135,6 +135,7 @@ button.icon { width: 44px; flex: none; padding: 0; display: inline-flex; align-i
 .dab.on::before { background: var(--paint); box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--ink); }
 .dab.none { --paint: var(--muted); }
 .dab.none::before { background: linear-gradient(to top right, #fff 45%, var(--muted) 45% 55%, #fff 55%); }
+.paintbar .strength { display: grid; gap: 4px; }
 .paintbar label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .paintbar input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--accent); }
 .paintbar fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }

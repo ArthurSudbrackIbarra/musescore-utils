@@ -25,7 +25,8 @@ server and no account, and a score never leaves the phone.
 - **Section marks.** Tap a bar and pick a letter: a pin with that letter goes on
   the bar in every part.
 - **Paint.** A pale colour behind the bars, to find your place at a glance: a
-  whole section, a single bar, or a whole line when the score has several.
+  whole section, a single bar, or a whole line when the score has several. A
+  slider sets how strong the colour is.
 - **Listen.** The app plays the part on a piano, chords included, while a
   playhead moves over the score in time with the music. Tap a bar to play from
   there, and slow it down to learn a passage.
@@ -52,7 +53,7 @@ The opening of the same tune, as each part prints it:
 | :---: | :---: | :---: |
 | <img src="docs/screenshots/settings.png" width="250" alt="The settings of a song: its name, the instrument it is written for, and the parts to make"> | <img src="docs/screenshots/score.png" width="250" alt="The C part of a song, with a tab for each of the four parts"> | <img src="docs/screenshots/bar.png" width="250" alt="A bar is selected; below it, the letters A to H to start a section there and eight colours to paint the bar"> |
 | **Listen, with a playhead on the score** | **Paint whole lines** | **Export** |
-| <img src="docs/screenshots/play.png" width="250" alt="The part while it plays: a blue line stands on the note being heard, and below are pause, the measure being played, the speed and a switch for the chords"> | <img src="docs/screenshots/lines.png" width="250" alt="A score with three lines; the first is painted blue and the third orange, each chosen from a row of colours next to the line's name"> | <img src="docs/screenshots/export.png" width="250" alt="The export sheet: share or download one PDF or all four, save a MuseScore file, or save everything as one zip"> |
+| <img src="docs/screenshots/play.png" width="250" alt="The part while it plays: a blue line stands on the note being heard, and below are pause, the measure being played, the speed and a switch for the chords"> | <img src="docs/screenshots/lines.png" width="250" alt="A score with three lines; the first is painted blue and the third orange, each chosen from a row of colours next to the line's name, and below them a slider for the strength of the colour"> | <img src="docs/screenshots/export.png" width="250" alt="The export sheet: share or download one PDF or all four, save a MuseScore file, or save everything as one zip"> |
 
 ### Trying it
 

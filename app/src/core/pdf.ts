@@ -1,6 +1,6 @@
 // Draws the painted bars into a PDF the engine made.
 
-import { PAINT_STRENGTH, type PaintRect } from './paint';
+import type { PaintRect } from './paint';
 
 const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
 
@@ -18,9 +18,10 @@ export function roundedPath(width: number, height: number, radius: number): stri
 /**
  * The same PDF with the tints on it.  They are laid over the page and
  * multiplied with it, so the paper takes the colour and the ink stays as it is.
- * `pageWidth` is the page's width in the units the rectangles use.
+ * `pageWidth` is the page's width in the units the rectangles use, `strength`
+ * how much of the colour shows, 0 to 1.
  */
-export async function paintPdf(pdf: Uint8Array, rects: PaintRect[], pageWidth: number): Promise<Uint8Array> {
+export async function paintPdf(pdf: Uint8Array, rects: PaintRect[], pageWidth: number, strength: number): Promise<Uint8Array> {
   if (!rects.length) return pdf;
   // Only an export of a painted score needs this library, so it is loaded then.
   const { PDFDocument, BlendMode, rgb } = await import('pdf-lib');
@@ -35,7 +36,7 @@ export async function paintPdf(pdf: Uint8Array, rects: PaintRect[], pageWidth: n
         y: height - rect.y * scale,
         scale,
         color: rgb(...channels(rect.color)),
-        opacity: PAINT_STRENGTH,
+        opacity: strength,
         borderWidth: 0,
         blendMode: BlendMode.Multiply,
       });
