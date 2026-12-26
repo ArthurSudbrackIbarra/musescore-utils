@@ -66,9 +66,11 @@ button.quiet { border-color: transparent; background: none; color: var(--muted);
 .song-meta { color: var(--muted); font-size: 0.85rem; }
 
 /* song */
-.tabs { display: flex; align-items: center; gap: 6px; padding: 8px 12px; overflow-x: auto; background: var(--surface); border-bottom: 1px solid var(--line); }
-.tab { flex: 1; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 8px; }
-.tab span { font-size: 0.85rem; }
+/* tight enough for the four of them on a phone, with the dot of one being made */
+.tabs { display: flex; align-items: center; gap: 5px; padding: 8px; overflow-x: auto; background: var(--surface); border-bottom: 1px solid var(--line); }
+.tab { flex: 1; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 5px; }
+/* one size and one baseline for the key and the instrument, so they line up */
+.tab-name { display: flex; align-items: baseline; gap: 5px; font-size: 0.9rem; }
 .tab.on { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #e0a100; animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.25; } }
@@ -109,9 +111,20 @@ button.quiet { border-color: transparent; background: none; color: var(--muted);
 .letter.on { background: var(--mark); color: #fff; }
 /* all eight in one row, also on a narrow phone */
 .swatches { display: grid; grid-template-columns: repeat(8, minmax(0, 44px)); gap: 8px; }
-/* the swatch shows the colour as it comes out on the page */
+/* stronger than on the page, where eight tints this pale would look alike */
 .swatch { width: 100%; min-height: 0; aspect-ratio: 1; padding: 0; border-radius: 50%; border: 2px solid var(--paint); background: color-mix(in srgb, var(--paint) 22%, #fff); }
 .swatch.on { border-width: 4px; background: color-mix(in srgb, var(--paint) 45%, #fff); }
+.lanes { display: grid; max-height: 40vh; overflow-y: auto; }
+.lane { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.lane + .lane { border-top: 1px solid var(--line); }
+.lane-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane-colors { display: flex; }
+/* a small dot in a taller button, so a finger still finds it */
+.dab { display: grid; place-items: center; width: 29px; height: 44px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: none; }
+.dab::before { content: ""; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--paint); background: color-mix(in srgb, var(--paint) 22%, #fff); }
+.dab.on::before { background: var(--paint); box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--ink); }
+.dab.none { --paint: var(--muted); }
+.dab.none::before { background: linear-gradient(to top right, #fff 45%, var(--muted) 45% 55%, #fff 55%); }
 .paintbar label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .paintbar input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--accent); }
 .paintbar fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }

@@ -168,7 +168,7 @@ export function readScore(xml: string): ScoreFacts {
 // The pin, in staff spaces from the first note of the bar.  Its line is two
 // strokes, one over the other: the "|" of a font is as thick as it is tall, so
 // one stroke long enough to reach the disc would be too heavy.
-const PIN_LINE = { size: 23, x: -1.835, y: [0.65, 2.91] };
+const PIN_LINE = { size: 28, x: -1.87, y: [1.1, 2.65] };
 const PIN_HEAD = { x: -2.31, y: -3 };
 
 function markElements(letter: string): string {
@@ -243,10 +243,12 @@ export function tidyChordName(name: string): string {
 export function buildPart(xml: string, options: PartOptions): string {
   // A staff set up for a transposing instrument stores sounding pitches and
   // shows them shifted.  Fold that shift into ours and make the staff plain, so
-  // what is stored is what is printed.
+  // what is stored is what is printed.  Only the notes are stored that way: its
+  // key signatures and chord symbols are kept as written, so they move by
+  // what was asked for and no more.
   const chromatic = Number(/<transposeChromatic>(-?\d+)</.exec(xml)?.[1] ?? 0);
   const semitones = options.semitones - chromatic;
-  const delta = fifthsDelta(semitones);
+  const delta = fifthsDelta(options.semitones);
   const spelling = options.piano ? TPC_PIANO : TPC_SHARPS;
   const opening = readScore(xml).fifths;
   const chordShift = foldFifths(opening + delta) - opening;

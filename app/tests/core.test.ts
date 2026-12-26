@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { fifthsDelta, keyName, semitonesBetween, stripTitleSuffix } from '../src/core/music';
+import { fifthsDelta, foldFifths, keyName, semitonesBetween, semitonesToC, stripTitleSuffix } from '../src/core/music';
 import { findStaves, laneCount, paintRects, sectionColors, type Layout } from '../src/core/paint';
 import { roundedPath } from '../src/core/pdf';
-import { buildPartFile, newSong, partFingerprint, planPart, withCollective } from '../src/core/song';
+import { buildPartFile, newSong, partFingerprint, planPart, upgradeSong, withCollective } from '../src/core/song';
 import { unpackMscz } from '../src/core/mscz';
 import { applyHouseStyle } from '../src/core/style';
 import { collectiveSubtitle, lyricistFor, parseKeyText, partFileName, titleCase } from '../src/core/texts';
@@ -64,7 +64,18 @@ describe('music', () => {
     expect(keyName(3 + fifthsDelta(5))).toBe('D');
     expect(keyName(3, true)).toBe('F#m');
   });
+  it('finds the shortest way to a signature without sharps or flats', () => {
+    for (let fifths = -7; fifths <= 7; fifths++) {
+      const by = semitonesToC(fifths);
+      expect(foldFifths(fifths + fifthsDelta(by))).toBe(0);
+      expect(Math.abs(by)).toBeLessThanOrEqual(6);
+    }
+    expect(semitonesToC(2)).toBe(-2); // D
+    expect(semitonesToC(-3)).toBe(-3); // Eb
+    expect(semitonesToC(5)).toBe(1); // B
+  });
   it('strips the instrument from a title', () => {
+    expect(stripTitleSuffix('Deu samba (Tom C)')).toBe('Deu samba');
     expect(stripTitleSuffix('Deu samba (Bb - Sax Tenor)')).toBe('Deu samba');
     expect(stripTitleSuffix('Deu samba (C) (C - Flauta)')).toBe('Deu samba');
   });
@@ -182,6 +193,38 @@ describe('a song', () => {
   });
 });
 
+describe('the score that is always in C', () => {
+  const inD = SCORE.replace('<TimeSig>', '<KeySig><accidental>2</accidental></KeySig><TimeSig>');
+  const song = newSong({ mscx: inD, mss: '' }, 'x.mxl', 'id', 0);
+
+  it('moves a song in D down to C, whoever it was written for', () => {
+    for (const sourceKey of ['C', 'Bb', 'Eb'] as const) {
+      const plan = planPart({ ...song, sourceKey }, 'Tom C');
+      expect([plan.semitones, plan.tom, plan.texts.title, plan.fileName]).toEqual([-2, 'Tom: C', 'Deu Samba (Tom C)', '(Tom C) Deu Samba']);
+    }
+    expect(planPart({ ...song, minor: true }, 'Tom C').tom).toBe('Tom: Am');
+    expect(readScore(unpackMscz(buildPartFile(song, 'Tom C')).mscx).fifths).toBe(0);
+  });
+  it('is made for new songs, and added once to songs saved before it existed', () => {
+    expect(song.targets).toEqual(['C', 'Bb', 'Eb', 'Tom C']);
+    const old = upgradeSong({ ...song, version: undefined, targets: ['C', 'Eb'] });
+    expect(old.targets).toEqual(['C', 'Eb', 'Tom C']);
+    expect(upgradeSong({ ...old, targets: ['C'] }).targets).toEqual(['C']);
+  });
+});
+
+describe('a staff set up for a transposing instrument', () => {
+  it('keeps its written key when nothing is to be moved', () => {
+    // sounding pitches a tone below what is printed, the key signature as printed
+    const bb = SCORE.replace('<Staff id="1"><StaffType', '<Instrument><transposeChromatic>-2</transposeChromatic></Instrument><Staff id="1"><StaffType')
+      .replace('<TimeSig>', '<KeySig><accidental>2</accidental></KeySig><TimeSig>');
+    const made = buildPart(bb, { semitones: 0, piano: false, texts, marks: [] });
+    expect(made).toContain('<pitch>69</pitch>');
+    expect(readScore(made).fifths).toBe(2);
+    expect(made).toContain('<root>15</root>');
+  });
+});
+
 describe('a section mark', () => {
   it('is read back from a part that carries the pin', () => {
     const made = buildPart(SCORE, { semitones: 0, piano: false, texts, marks: [{ measure: 1, letter: 'C' }] });
@@ -229,15 +272,23 @@ describe('paint', () => {
     expect(rects.slice(0, 3).map((r) => [r.x, r.width, r.color])).toEqual([[100, 200, '#b00000'], [300, 200, '#00963c'], [500, 200, '#0055ff']]);
     expect(paintRects(layout, { bars: { 5: '#00963c' } }, [], 'C').map((r) => [r.x, r.y, r.color])).toEqual([[300, 354, '#00963c']]);
   });
-  it('highlights a line in the part it was chosen for, and stops the bar tints there', () => {
-    const paint = { sections: true, lanes: { Bb: { staff: 1, color: '#e6b400' } } };
+  it('paints a line in the part it was chosen for, and stops the bar tints there', () => {
+    const paint = { sections: true, lanes: { Bb: { 1: '#e6b400' } } };
     expect(paintRects(layout, paint, marks, 'C').some((r) => r.color === '#e6b400')).toBe(false);
     const rects = paintRects(layout, paint, marks, 'Bb');
     const lanes = rects.filter((r) => r.color === '#e6b400');
     expect(lanes.map((r) => [r.x, r.y, r.width, r.height].map(Math.round))).toEqual([[100, 182, 600, 76], [100, 482, 400, 76]]);
     const others = rects.filter((r) => r.color !== '#e6b400' && r.y < 300);
     for (const r of others) expect(r.y + r.height <= 182.01 || r.y >= 257.99).toBe(true);
-    expect(paintRects(layout, { lanes: { Bb: { staff: 5, color: '#e6b400' } } }, marks, 'Bb')).toEqual([]);
+    expect(paintRects(layout, { lanes: { Bb: { 5: '#e6b400' } } }, marks, 'Bb')).toEqual([]);
+  });
+  it('paints several lines, each in its own colour, without overlap', () => {
+    const rects = paintRects(layout, { sections: true, lanes: { C: { 0: '#d92b2b', 1: '#e6b400' } } }, marks, 'C').filter((r) => r.y < 300);
+    const [first, second] = ['#d92b2b', '#e6b400'].map((color) => rects.find((r) => r.color === color)!);
+    expect(first.y + first.height).toBeLessThanOrEqual(second.y);
+    for (const bar of rects.filter((r) => r !== first && r !== second)) {
+      for (const line of [first, second]) expect(bar.y + bar.height <= line.y + 0.01 || bar.y >= line.y + line.height - 0.01).toBe(true);
+    }
   });
   it('draws a rounded rectangle no rounder than it is wide', () => {
     expect(roundedPath(100, 40, 10)).toBe('M 10 0 H 90 A 10 10 0 0 1 100 10 V 30 A 10 10 0 0 1 90 40 H 10 A 10 10 0 0 1 0 30 V 10 A 10 10 0 0 1 10 0 Z');

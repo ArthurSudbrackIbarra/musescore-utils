@@ -1,7 +1,7 @@
 # Choro Parts
 
 A phone and tablet app that makes the coloured C, Bb and Eb parts of a lead
-sheet. Everything happens on the device: there is no server and no MuseScore
+sheet, plus one that is always in the key of C. Everything happens on the device: there is no server and no MuseScore
 installation. Scores never leave it.
 
 ## Using it
@@ -20,17 +20,21 @@ installation. Scores never leave it.
      carried;
    - minor key, relative pair (`Am/C`), and piano mode.
 3. **Make the parts.** Each one takes a couple of seconds. Switch between them
-   with the tabs.
+   with the tabs. Besides the three instruments there is **Tom C**: the song
+   moved, by the shortest way, to a key signature without sharps or flats (C, or
+   Am for a piece marked as minor), whatever key it is in. A key change inside
+   the piece moves along with it. *Parts to make* in the settings turns any of
+   the four off.
 4. **Tap a measure** to start a section there, and pick its letter. Marks are
-   kept once and drawn in all three parts.
+   kept once and drawn in all the parts.
 5. **Paint** puts a pale colour behind bars, to find your place at a glance:
    - *a bar*: tap it and pick a colour instead of a letter;
    - *each section in its colour*: one switch, under the **Paint** button;
-   - *one line*, when the score has several (three solo lines, say): pick the
-     line and its colour under **Paint**. This one is chosen per part, so the
-     flute part can highlight a different line from the sax parts.
+   - *whole lines*, when the score has several (three solo lines, say): under
+     **Paint**, give each line you want its own colour. These are chosen per
+     part, so the flute part can show a different line from the sax parts.
 
-   A bar painted by hand wins over its section, and the highlighted line keeps
+   A bar painted by hand wins over its section, and a painted line keeps
    its own colour. Paint shows in the app and in the PDFs. A MuseScore file
    cannot carry it: MuseScore has no bar background.
 6. **Staff space** (the button under the score) makes everything on the page
@@ -38,9 +42,9 @@ installation. Scores never leave it.
    in MuseScore. A smaller one fits more measures on a line and can bring a
    score back to one page. The parts are made again as you change it, and the
    bar says how many pages the one on screen takes. It starts at 0.067 in.
-7. **Export**: share or download one PDF or all three, save a part as a MuseScore file to
+7. **Export**: share or download one PDF or all of them, save a part as a MuseScore file to
    fix something on the desktop, or save everything as one zip with a folder per
-   key (`Dó`, `Si Bemol`, `Mi Bemol`).
+   key (`Dó`, `Si Bemol`, `Mi Bemol`, `Tom C`).
 
 Songs are kept on the device and open without a connection.
 
@@ -52,7 +56,7 @@ The same things the desktop tool produced:
 | --- | --- |
 | noteheads | pitch name inside, twice the size, coloured by pitch (C red, D green, E yellow, F navy, G orange, A cyan, B purple; sharps a lighter shade). A note that is tied into stays black. |
 | spelling | one per pitch, sharps only. Piano mode writes `Eb` and `Bb` instead of `D#` and `A#`, by default in the C part only. |
-| title | `<song> (C - Flauta)`, `(Bb - Sax Tenor)`, `(Eb - Sax Alto)` |
+| title | `<song> (C - Flauta)`, `(Bb - Sax Tenor)`, `(Eb - Sax Alto)`, `(Tom C)` |
 | key line | `Tom: <key>`, the key *that part* is written in, under any lines kept above it |
 | section marks | a pin: the letter in white on a filled disc, on a line through the staff. A red, B blue, C green, D magenta, then E orange, F teal, G brown, H violet |
 | file name | `(Bb) (Composição Coletiva) Deu Samba.pdf` |

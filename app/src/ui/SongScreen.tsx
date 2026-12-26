@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { INSTRUMENTS, type Key } from '../core/music';
-import { buildPartFile, partFingerprint, planPart, staffSpaceOf, type Song } from '../core/song';
+import { PARTS, type PartId } from '../core/music';
+import { buildPartFile, partFingerprint, planPart, staffSpaceOf, upgradeSong, type Song } from '../core/song';
 import { PAINT_STRENGTH, laneCount, paintRects, type Paint, type PaintRect } from '../core/paint';
 import { MARK_COLORS, MARK_LETTERS, staffNames } from '../core/transform';
 import { renderPart } from '../engine/engine';
@@ -10,13 +10,13 @@ import { PaintBar, Swatches } from './PaintBar';
 import { SettingsSheet } from './SettingsSheet';
 import { StaffSpaceBar } from './StaffSpaceBar';
 
-type Parts = Partial<Record<Key, StoredPart>>;
+type Parts = Partial<Record<PartId, StoredPart>>;
 
 export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   const [song, setSong] = useState<Song | null | undefined>(undefined);
-  const [active, setActive] = useState<Key>('C');
+  const [active, setActive] = useState<PartId>('C');
   const [parts, setParts] = useState<Parts>({});
-  const [working, setWorking] = useState<Key | null>(null);
+  const [working, setWorking] = useState<PartId | null>(null);
   const [error, setError] = useState('');
   // A song that was just imported waits for its settings before anything is
   // rendered: which instrument it was written for decides every transposition.
@@ -31,7 +31,7 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
 
   useEffect(() => {
     getSong(id).then((found) => {
-      setSong(found ?? null);
+      setSong(found ? upgradeSong(found) : null);
       if (found && !found.targets.includes('C')) setActive(found.targets[0]);
     });
   }, [id]);
@@ -85,7 +85,7 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
   const markHere = picked === null ? undefined : song.marks.find((m) => m.measure === picked);
 
   const paint: Paint = song.paint ?? {};
-  const rectsFor = (key: Key): PaintRect[] => {
+  const rectsFor = (key: PartId): PaintRect[] => {
     const made = parts[key];
     return made ? paintRects({ measures: made.measures, staves: made.staves ?? [] }, song.paint, song.marks, key) : [];
   };
@@ -133,8 +133,7 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
             class={key === active ? 'tab on' : 'tab'}
             onClick={() => { setActive(key); setPicked(null); }}
           >
-            <b>{key}</b>
-            <span>{INSTRUMENTS[key].label.split(' - ')[1]}</span>
+            <span class="tab-name"><b>{key}</b>{PARTS[key].detail && <span>{PARTS[key].detail}</span>}</span>
             {working === key && <span class="dot" aria-label="rendering" />}
           </button>
         ))}
@@ -160,7 +159,7 @@ export function SongScreen({ id, fresh }: { id: string; fresh: boolean }) {
             {tool !== 'size' && <p class="hint center">Tap a measure to start a section there or to paint it.</p>}
           </>
         ) : (
-          <p class="empty">{confirmed ? (error ? '' : `Making the ${INSTRUMENTS[active].label} part…`) : 'Check the settings to make the parts.'}</p>
+          <p class="empty">{confirmed ? (error ? '' : `Making the ${PARTS[active].label} part…`) : 'Check the settings to make the parts.'}</p>
         )}
       </main>
 
@@ -246,6 +245,8 @@ function Pages({ part, zoom, picked, paint, onPick }: {
     [part],
   );
   useEffect(() => () => urls.forEach((url) => URL.revokeObjectURL(url)), [urls]);
+  // The height of one staff: a bar's own box covers every line of the score.
+  const staff = part.staves?.[0]?.height;
   const percent = (value: number, of: number) => `${(100 * value) / of}%`;
 
   return (
@@ -275,13 +276,13 @@ function Pages({ part, zoom, picked, paint, onPick }: {
                 key={m.measure}
                 class={picked === m.measure ? 'measure picked' : 'measure'}
                 aria-label={`Measure ${m.measure}`}
-                // The box the engine reports is the staff itself; reach a little
+                // The box the engine reports is the staves alone; reach a little
                 // above and below so a finger finds it.
                 style={{
                   left: percent(m.x, part.pageWidth),
-                  top: percent(m.y - m.height * 0.6, part.pageHeight),
+                  top: percent(m.y - (staff ?? m.height) * 0.6, part.pageHeight),
                   width: percent(m.width, part.pageWidth),
-                  height: percent(m.height * 2.2, part.pageHeight),
+                  height: percent(m.height + (staff ?? m.height) * 1.2, part.pageHeight),
                 }}
                 onClick={() => onPick(m.measure)}
               />

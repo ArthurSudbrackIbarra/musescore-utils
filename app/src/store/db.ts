@@ -1,7 +1,7 @@
 // Everything the app keeps lives on the device, in IndexedDB: the songs, and
 // the last rendering of each part so a song opens instantly and offline.
 
-import type { Key } from '../core/music';
+import type { PartId } from '../core/music';
 import type { Song } from '../core/song';
 import type { Rendering } from '../engine/engine';
 
@@ -9,7 +9,7 @@ export interface StoredPart extends Rendering {
   /** `${songId}:${key}` */
   id: string;
   songId: string;
-  key: Key;
+  key: PartId;
   fingerprint: string;
   /** the part as a MuseScore file */
   mscz: Uint8Array;
@@ -64,7 +64,7 @@ export async function deleteSong(id: string): Promise<void> {
   for (const key of await done(parts.index('song').getAllKeys(id))) parts.delete(key);
 }
 
-export async function getPart(songId: string, key: Key): Promise<StoredPart | undefined> {
+export async function getPart(songId: string, key: PartId): Promise<StoredPart | undefined> {
   return done<StoredPart | undefined>((await store(PARTS, 'readonly')).get(`${songId}:${key}`));
 }
 

@@ -21,6 +21,31 @@ export const INSTRUMENTS: Record<Key, Instrument> = {
 
 export const KEYS: Key[] = ['C', 'Bb', 'Eb'];
 
+/**
+ * The scores a song can be made into: one per instrument, plus one whose key
+ * is always C, whatever key the song is in.  That last one is not for a C
+ * instrument - it moves the music itself, so it opens with no sharps or flats.
+ */
+export type PartId = Key | 'Tom C';
+export const IN_C = 'Tom C';
+export const PART_IDS: PartId[] = [...KEYS, IN_C];
+
+export interface PartInfo {
+  /** in the score title and on the export sheet */
+  label: string;
+  /** what the tab says after the bold key, if anything */
+  detail: string;
+  folder: string;
+}
+
+const instrumentPart = ({ label, folder }: Instrument): PartInfo => ({ label, detail: label.split(' - ')[1], folder });
+export const PARTS: Record<PartId, PartInfo> = {
+  C: instrumentPart(INSTRUMENTS.C),
+  Bb: instrumentPart(INSTRUMENTS.Bb),
+  Eb: instrumentPart(INSTRUMENTS.Eb),
+  [IN_C]: { label: IN_C, detail: '', folder: IN_C },
+};
+
 const MAJOR_BY_FIFTHS: Record<number, string> = {
   [-7]: 'Cb', [-6]: 'Gb', [-5]: 'Db', [-4]: 'Ab', [-3]: 'Eb', [-2]: 'Bb', [-1]: 'F',
   0: 'C', 1: 'G', 2: 'D', 3: 'A', 4: 'E', 5: 'B', 6: 'F#', 7: 'C#',
@@ -43,6 +68,11 @@ export function semitonesBetween(from: Key, to: Key): number {
   return nearestOctave(INSTRUMENTS[to].offset - INSTRUMENTS[from].offset);
 }
 
+/** Semitones to move a score with this key signature so that it has none. */
+export function semitonesToC(fifths: number): number {
+  return nearestOctave(-7 * fifths);
+}
+
 /** How a transposition moves the key signature, in fifths (sharps positive). */
 export function fifthsDelta(semitones: number): number {
   return mod(7 * semitones + 6, 12) - 6;
@@ -61,15 +91,15 @@ export function keyName(fifths: number, minor = false): string {
   return minor ? MINOR_BY_FIFTHS[f] + 'm' : MAJOR_BY_FIFTHS[f];
 }
 
-export function titleSuffix(key: Key): string {
-  return `(${INSTRUMENTS[key].label})`;
+export function titleSuffix(part: PartId): string {
+  return `(${PARTS[part].label})`;
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** "Deu samba (Bb - Sax Tenor)" -> "Deu samba". Also drops a bare "(Bb)". */
 export function stripTitleSuffix(title: string): string {
-  const labels = KEYS.map((k) => escapeRe(INSTRUMENTS[k].label)).join('|');
+  const labels = PART_IDS.map((id) => escapeRe(PARTS[id].label)).join('|');
   const pattern = new RegExp(`\\s*\\(\\s*(?:${labels}|C|Bb|Eb)\\s*\\)\\s*$`, 'i');
   let out = title;
   for (;;) {

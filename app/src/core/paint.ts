@@ -1,15 +1,15 @@
 // Pastel backgrounds behind bars: a whole section in its colour, single bars in
-// a colour of their own, and one line of a score with several lines.
+// a colour of their own, and whole lines of a score with several lines.
 //
 // MuseScore has no such thing as a bar background, so none of this goes into
 // the score.  It is worked out from where the engine put the bars and the
 // staves, and drawn over the page: in the score view and in the exported PDFs.
 
-import type { Key } from './music';
+import type { PartId } from './music';
 import { MARK_COLORS, MARK_FALLBACK, type SectionMark } from './transform';
 
-/** How much of the colour shows: 10 %, the rest is the paper. */
-export const PAINT_STRENGTH = 0.1;
+/** How much of the colour shows: 7 %, the rest is the paper. */
+export const PAINT_STRENGTH = 0.07;
 
 export const PAINT_COLORS: { name: string; hex: string }[] = [
   { name: 'Yellow', hex: '#e6b400' },
@@ -21,22 +21,17 @@ export const PAINT_COLORS: { name: string; hex: string }[] = [
   { name: 'Teal', hex: '#00a0aa' },
   { name: 'Green', hex: '#00963c' },
 ];
-// orange: the pale colours, yellow most of all, are faint at this strength
-export const DEFAULT_LANE_COLOR = PAINT_COLORS[1].hex;
 
-export interface Lane {
-  /** 0-based line of the system, from the top */
-  staff: number;
-  color: string;
-}
+/** Colours of painted lines, by 0-based line of the system from the top. */
+export type Lanes = Record<number, string>;
 
 export interface Paint {
   /** every bar takes the colour of the section it is in */
   sections?: boolean;
   /** bars painted one by one, by 1-based measure; these win over the section */
   bars?: Record<number, string>;
-  /** the line to highlight, chosen for each part */
-  lanes?: Partial<Record<Key, Lane>>;
+  /** the painted lines, chosen for each part */
+  lanes?: Partial<Record<PartId, Lanes>>;
 }
 
 /** A rectangle on a page, in the units of the page drawing. */
@@ -149,13 +144,13 @@ export function sectionColors(marks: SectionMark[], measures: number): Map<numbe
 }
 
 /** Everything to draw for one part. */
-export function paintRects(layout: Layout, paint: Paint | undefined, marks: SectionMark[], key: Key): PaintRect[] {
+export function paintRects(layout: Layout, paint: Paint | undefined, marks: SectionMark[], key: PartId): PaintRect[] {
   if (!paint) return [];
   const last = Math.max(0, ...layout.measures.map((m) => m.measure));
   const colors = paint.sections ? sectionColors(marks, last) : new Map<number, string>();
   for (const [measure, color] of Object.entries(paint.bars ?? {})) colors.set(Number(measure), color);
-  const lane = paint.lanes?.[key];
-  if (!colors.size && !lane) return [];
+  const lanes = paint.lanes?.[key] ?? {};
+  if (!colors.size && !Object.keys(lanes).length) return [];
 
   const rects: PaintRect[] = [];
   for (const system of systemsOf(layout)) {
@@ -164,19 +159,24 @@ export function paintRects(layout: Layout, paint: Paint | undefined, marks: Sect
     const top = system.y - system.above;
     const bottom = system.y + system.height + system.below;
 
-    // The highlighted line keeps its own colour: bar tints stop above it and
-    // start again below it, since two tints on top of each other turn muddy.
-    let band: { top: number; bottom: number } | undefined;
-    const line = lane && system.staves[lane.staff];
-    if (lane && line) {
-      const upper = system.staves[lane.staff - 1];
-      const lower = system.staves[lane.staff + 1];
+    // A painted line keeps its own colour: bar tints stop above it and start
+    // again below it, since two tints on top of each other turn muddy.
+    const spans: [number, number][] = [];
+    let from = top;
+    system.staves.forEach((line, i) => {
+      const color = lanes[i];
+      if (!color) return;
+      const upper = system.staves[i - 1];
+      const lower = system.staves[i + 1];
       const up = Math.min(LANE_REACH * staff, upper ? (line.y - (upper.y + upper.height)) / 2 : system.above);
       const down = Math.min(LANE_REACH * staff, lower ? (lower.y - (line.y + line.height)) / 2 : system.below);
-      band = { top: line.y - up, bottom: line.y + line.height + down };
-      rects.push({ page: system.page, x: system.x, y: band.top, width: system.width, height: band.bottom - band.top, color: lane.color, radius });
-    }
-    const spans = band ? [[top, band.top], [band.bottom, bottom]].filter(([from, to]) => to - from > NEAR) : [[top, bottom]];
+      const y = line.y - up;
+      const end = line.y + line.height + down;
+      rects.push({ page: system.page, x: system.x, y, width: system.width, height: end - y, color, radius });
+      if (y - from > NEAR) spans.push([from, y]);
+      from = end;
+    });
+    if (bottom - from > NEAR) spans.push([from, bottom]);
 
     // Neighbouring bars of one colour become one stretch, so it has no seams.
     let run: { x: number; width: number; color: string } | undefined;

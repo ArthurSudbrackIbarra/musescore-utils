@@ -1,5 +1,5 @@
-import { INSTRUMENTS, type Key } from '../core/music';
-import { DEFAULT_LANE_COLOR, PAINT_COLORS, type Paint } from '../core/paint';
+import { PARTS, type PartId } from '../core/music';
+import { PAINT_COLORS, type Paint } from '../core/paint';
 
 /** One round swatch per paint colour. */
 export function Swatches({ label, chosen, onPick }: {
@@ -27,8 +27,8 @@ export function Swatches({ label, chosen, onPick }: {
  */
 export function PaintBar({ paint, part, lanes, sections, onChange, onClose }: {
   paint: Paint;
-  /** the part on screen: a highlighted line belongs to one part */
-  part: Key;
+  /** the part on screen: painted lines belong to one part */
+  part: PartId;
   /** the name of each line of the score; one entry for a lead sheet */
   lanes: string[];
   /** whether any section mark is set */
@@ -36,12 +36,13 @@ export function PaintBar({ paint, part, lanes, sections, onChange, onClose }: {
   onChange: (paint: Paint) => void;
   onClose: () => void;
 }) {
-  const lane = paint.lanes?.[part];
+  const here = paint.lanes?.[part] ?? {};
   const painted = Object.keys(paint.bars ?? {}).length;
-  const setLane = (staff: number | null, color = lane?.color ?? DEFAULT_LANE_COLOR) => {
-    const others = { ...paint.lanes };
-    delete others[part];
-    onChange({ ...paint, lanes: staff === null ? others : { ...others, [part]: { staff, color } } });
+  const setLane = (staff: number, color: string | null) => {
+    const next = { ...here };
+    if (color) next[staff] = color;
+    else delete next[staff];
+    onChange({ ...paint, lanes: { ...paint.lanes, [part]: next } });
   };
 
   return (
@@ -54,16 +55,30 @@ export function PaintBar({ paint, part, lanes, sections, onChange, onClose }: {
 
       {lanes.length > 1 && (
         <fieldset>
-          <legend>Highlight a line in the {INSTRUMENTS[part].label} part</legend>
-          <div class="choice">
-            <button class={lane ? '' : 'on'} aria-pressed={!lane} onClick={() => setLane(null)}>None</button>
-            {lanes.map((name, staff) => (
-              <button key={staff} class={lane?.staff === staff ? 'on' : ''} aria-pressed={lane?.staff === staff} onClick={() => setLane(staff)}>
-                {name || `Line ${staff + 1}`}
-              </button>
-            ))}
+          <legend>Lines in the {PARTS[part].label} part</legend>
+          <div class="lanes">
+            {lanes.map((given, staff) => {
+              const name = given || `Line ${staff + 1}`;
+              return (
+                <div key={staff} class="lane" role="group" aria-label={name}>
+                  <span class="lane-name">{name}</span>
+                  <span class="lane-colors">
+                    <button class={here[staff] ? 'dab none' : 'dab none on'} aria-label="No colour" aria-pressed={!here[staff]} onClick={() => setLane(staff, null)} />
+                    {PAINT_COLORS.map(({ name: color, hex }) => (
+                      <button
+                        key={hex}
+                        class={here[staff] === hex ? 'dab on' : 'dab'}
+                        style={{ '--paint': hex }}
+                        aria-label={color}
+                        aria-pressed={here[staff] === hex}
+                        onClick={() => setLane(staff, hex)}
+                      />
+                    ))}
+                  </span>
+                </div>
+              );
+            })}
           </div>
-          {lane && <Swatches label="Colour of the highlighted line" chosen={lane.color} onPick={(hex) => setLane(lane.staff, hex)} />}
         </fieldset>
       )}
 
