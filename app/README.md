@@ -55,10 +55,14 @@ Pictures of it, and an example tune to try it with, are on the
 7. **Play** (the triangle under the score) plays the part on screen, and a blue
    playhead moves over the score with the music: it stands on each note as that
    note sounds and follows the repeats.
-   - *Tap a measure* to play from there.
+   - *Tap a measure* to play from there. With the player closed, tapping a
+     measure also offers **Play from here**, next to the section letters and
+     the colours.
    - *Speed* goes from 40% to 150% of the written tempo. A score with no tempo
      mark plays at 120 quarter notes a minute.
    - *Chords* turns the chord symbols on and off.
+   - The speed and the chords switch are kept with the song: they stay as you
+     set them from one part to the next, and the next time you open the song.
    - The Bb and Eb parts are heard as those instruments sound them, not as they
      are printed, so all three sound the same and you can play along. Tom C is
      heard as printed.

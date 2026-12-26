@@ -1,19 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { spotAt, timeOfMeasure, type Playback } from '../core/playback';
+import { MAX_PLAY_SPEED as MAX_SPEED, MIN_PLAY_SPEED as MIN_SPEED, playSpeed } from '../core/song';
 import { Player, preparePiano } from './player';
 
-const MIN_SPEED = 0.4;
-const MAX_SPEED = 1.5;
 const STEP = 0.05;
 /** What is drawn now is seen at the screen's next refresh, about this many seconds on. */
 const SCREEN = 1 / 60;
-const clamp = (value: number) => Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(value * 100) / 100));
 
 /**
  * Plays the part on screen and moves the playhead over it.  The score stays
  * in view above; tapping a measure there plays from that measure.
  */
-export function PlayerBar({ playback, transpose, note, pageWidth, pageHeight, staff, stage, jump, onClose }: {
+export function PlayerBar({ playback, transpose, note, pageWidth, pageHeight, staff, stage, jump, onJumped, speed, chords, onSpeed, onChords, onClose }: {
   playback: Playback;
   /** semitones added to what is printed, so every part sounds the same */
   transpose: number;
@@ -25,13 +23,20 @@ export function PlayerBar({ playback, transpose, note, pageWidth, pageHeight, st
   staff: number;
   /** the element the pages, each with its `.playhead`, are in */
   stage: () => HTMLElement | null;
-  /** the measure tapped last; `stamp` tells one tap from the next */
+  /** the measure to play from, just asked for; `stamp` tells one asking from the next */
   jump: { measure: number; stamp: number } | null;
+  /** the jump was made: it is not to be made again, by the player of the next part for one */
+  onJumped: () => void;
+  /** the speed, as a share of the written tempo; it belongs to the song, so every part has the same */
+  speed: number;
+  /** whether the chord symbols are played */
+  chords: boolean;
+  /** the speed was changed; `settled` is false while the slider is still being moved */
+  onSpeed: (speed: number, settled: boolean) => void;
+  onChords: (on: boolean) => void;
   onClose: () => void;
 }) {
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(1);
-  const [chords, setChords] = useState(true);
   const [measure, setMeasure] = useState(1);
   const player = useMemo(() => new Player(playback, transpose, () => setPlaying(false)), [playback, transpose]);
   const hasChords = useMemo(() => playback.notes.some((n) => n.chord), [playback]);
@@ -116,16 +121,18 @@ export function PlayerBar({ playback, transpose, note, pageWidth, pageHeight, st
 
   useEffect(() => {
     if (!jump) return;
+    onJumped();
     const time = timeOfMeasure(playback.frames, jump.measure);
     if (time === null) return;
     player.seek(time);
     play();
   }, [jump?.stamp]);
 
-  const changeSpeed = (next: number) => {
-    const value = clamp(next);
-    setSpeed(value);
-    player.setSpeed(value);
+  const changeSpeed = (next: number, settled: boolean) => {
+    const value = playSpeed(next);
+    // the music starts again from where it is at the new speed: not twice for one value
+    if (value !== player.speed) player.setSpeed(value);
+    onSpeed(value, settled);
   };
 
   return (
@@ -147,7 +154,7 @@ export function PlayerBar({ playback, transpose, note, pageWidth, pageHeight, st
       </div>
       <div class="size-row">
         <span class="speed">Speed <span class="size-value">{Math.round(speed * 100)}%</span></span>
-        <button aria-label="Slower" disabled={speed <= MIN_SPEED} onClick={() => changeSpeed(speed - STEP)}>−</button>
+        <button aria-label="Slower" disabled={speed <= MIN_SPEED} onClick={() => changeSpeed(speed - STEP, true)}>−</button>
         <input
           type="range"
           aria-label="Speed, in percent of the written tempo"
@@ -155,9 +162,10 @@ export function PlayerBar({ playback, transpose, note, pageWidth, pageHeight, st
           max={MAX_SPEED * 100}
           step={STEP * 100}
           value={Math.round(speed * 100)}
-          onInput={(e) => changeSpeed(Number(e.currentTarget.value) / 100)}
+          onInput={(e) => changeSpeed(Number(e.currentTarget.value) / 100, false)}
+          onChange={(e) => changeSpeed(Number(e.currentTarget.value) / 100, true)}
         />
-        <button aria-label="Faster" disabled={speed >= MAX_SPEED} onClick={() => changeSpeed(speed + STEP)}>+</button>
+        <button aria-label="Faster" disabled={speed >= MAX_SPEED} onClick={() => changeSpeed(speed + STEP, true)}>+</button>
       </div>
       {(hasChords || note) && (
         <div class="player-row">
@@ -167,8 +175,8 @@ export function PlayerBar({ playback, transpose, note, pageWidth, pageHeight, st
                 type="checkbox"
                 checked={chords}
                 onChange={(e) => {
-                  setChords(e.currentTarget.checked);
                   player.setChords(e.currentTarget.checked);
+                  onChords(e.currentTarget.checked);
                 }}
               />
               Chords

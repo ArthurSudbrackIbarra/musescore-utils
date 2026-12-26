@@ -318,6 +318,21 @@ describe('paint', () => {
     expect(await opacities(0.07)).toEqual([0.07]);
     expect(await opacities(0.35)).toEqual([0.35]);
   });
+  it('keeps the speed of the player with the song, within its limits', async () => {
+    const { playSpeed, playSpeedOf, playChordsOf } = await import('../src/core/song');
+    const song = newSong({ mscx: SCORE, mss: '' }, 'x.mxl', 'id', 0);
+    expect(playSpeedOf(song)).toBe(1);
+    expect(playChordsOf(song)).toBe(true);
+    const slow = { ...song, player: { speed: 0.65, chords: false } };
+    expect(playSpeedOf(slow)).toBe(0.65);
+    expect(playChordsOf(slow)).toBe(false);
+    expect(playSpeed(0.1)).toBe(0.4);
+    expect(playSpeed(9)).toBe(1.5);
+    expect(playSpeed(0.7049)).toBe(0.7);
+    expect(playSpeed(NaN)).toBe(1);
+    // it changes how the song is heard, not how it is printed: no part is made again
+    expect(partFingerprint(slow, 'C')).toBe(partFingerprint(song, 'C'));
+  });
   it('paints nothing unless asked', () => {
     expect(paintRects(layout, undefined, marks, 'C')).toEqual([]);
     expect(paintRects(layout, { sections: false, bars: {} }, marks, 'C')).toEqual([]);

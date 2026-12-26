@@ -115,6 +115,8 @@ button.icon { width: 44px; flex: none; padding: 0; display: inline-flex; align-i
 .size-row input { flex: 1; min-width: 0; height: 44px; margin: 0; accent-color: var(--accent); }
 .size-value { font-variant-numeric: tabular-nums; font-weight: 600; }
 .sheet .spread { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.marks .spread { align-items: center; }
+.from-here { display: inline-flex; align-items: center; gap: 8px; }
 
 .letters { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; }
 .letter { height: 52px; border: 3px solid var(--mark); border-radius: 50%; color: var(--mark); font-weight: 700; font-size: 1.15rem; padding: 0; }
