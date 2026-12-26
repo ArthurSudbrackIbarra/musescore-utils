@@ -268,7 +268,7 @@ export class Player {
     const damper = 0.06;
     const end = at + Math.max(length, 0.05);
     const gain = context.createGain();
-    gain.gain.setValueAtTime(recording.gain * (note.chord ? 0.16 : 0.6) * (0.35 + 0.65 * note.velocity), at);
+    gain.gain.setValueAtTime(recording.gain * (note.chord ? 0.25 : 0.6) * (0.35 + 0.65 * note.velocity), at);
     gain.gain.setTargetAtTime(0, end, damper);
     const source = context.createBufferSource();
     source.buffer = recording.buffer;
@@ -288,7 +288,7 @@ export class Player {
     const pitch = note.pitch + this.transpose;
     const hertz = frequency(pitch);
     // what reaches the ear is twice this at most: two strings sound together
-    const level = (note.chord ? 0.05 : 0.19) * (0.35 + 0.65 * note.velocity);
+    const level = (note.chord ? 0.08 : 0.19) * (0.35 + 0.65 * note.velocity);
     const ring = Math.min(2.6, Math.max(0.3, 1.7 * 2 ** ((60 - pitch) / 16)));
     const strike = 0.004;
     const end = at + Math.max(length, 0.05);
