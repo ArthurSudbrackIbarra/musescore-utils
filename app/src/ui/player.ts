@@ -1,5 +1,6 @@
-// Plays a part with the browser's own synthesiser (Web Audio): no sound files
-// to download, and one clock for the sound and the playhead.
+// Plays a part with the browser's own synthesiser (Web Audio), shaped to sound
+// like a piano: no sound files to download, and one clock for the sound and
+// the playhead.
 //
 // Notes are handed to the audio clock a little ahead of time, each to start at
 // an exact moment on it.  The playhead reads the same clock, less the time the
@@ -12,25 +13,37 @@ const AHEAD = 0.3;
 const AHEAD_HIDDEN = 3;
 const TICK = 25;
 
-let shared: { context: AudioContext; out: AudioNode; melody: PeriodicWave; chord: PeriodicWave } | null = null;
+interface Shared {
+  context: AudioContext;
+  out: AudioNode;
+  /** the tone of a struck string, by register: fewer overtones the higher the note */
+  strings: { below: number; wave: PeriodicWave }[];
+}
+let shared: Shared | null = null;
 
-function audio() {
+function audio(): Shared {
   if (!shared) {
     const context = new AudioContext({ latencyHint: 'interactive' });
-    // Several lines and a chord can sound at once; this keeps them from clipping.
+    // Several lines and a chord can sound at once; this keeps them from
+    // clipping.  It only catches the peaks: a lower threshold would make the
+    // browser turn everything up to compensate, and clip after all.
     const limiter = context.createDynamicsCompressor();
-    limiter.threshold.value = -14;
-    limiter.ratio.value = 6;
-    limiter.attack.value = 0.003;
-    limiter.release.value = 0.2;
+    limiter.threshold.value = -6;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.15;
     limiter.connect(context.destination);
-    const wave = (harmonics: number[]) => context.createPeriodicWave(new Float32Array([0, ...harmonics.map(() => 0)]), new Float32Array([0, ...harmonics]));
+    // A piano string's overtones fall away steadily, the even ones a little weaker.
+    const string = (overtones: number) => {
+      const sine = new Float32Array(overtones + 1);
+      for (let n = 1; n <= overtones; n++) sine[n] = (n % 2 ? 1 : 0.7) / n ** 1.15;
+      return context.createPeriodicWave(new Float32Array(overtones + 1), sine);
+    };
     shared = {
       context,
       out: limiter,
-      // a clear, flute-like tone for the melody; a rounder, quieter one under it
-      melody: wave([1, 0.42, 0.2, 0.09, 0.05, 0.02]),
-      chord: wave([1, 0.2, 0.1, 0.03]),
+      strings: [{ below: 52, wave: string(20) }, { below: 72, wave: string(12) }, { below: 84, wave: string(7) }, { below: 128, wave: string(4) }],
     };
   }
   return shared;
@@ -166,24 +179,46 @@ export class Player {
     }
   };
 
+  /**
+   * One note, as a piano gives it: struck at once and bright, then dying away
+   * and mellowing on its own, the lower the longer, and damped when it ends.
+   */
   private sound(note: PlayNote, at: number, length: number): void {
-    const { context, melody, chord } = shared!;
-    const osc = context.createOscillator();
+    const { context, strings } = shared!;
+    const pitch = note.pitch + this.transpose;
+    const hertz = frequency(pitch);
+    // what reaches the ear is twice this at most: two strings sound together
+    const level = (note.chord ? 0.05 : 0.19) * (0.35 + 0.65 * note.velocity);
+    const ring = Math.min(2.6, Math.max(0.3, 1.7 * 2 ** ((60 - pitch) / 16)));
+    const strike = 0.004;
+    const end = at + Math.max(length, 0.05);
+    const damper = 0.045;
+
+    const tone = context.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.Q.value = 0.4;
+    tone.frequency.setValueAtTime(Math.min(14000, hertz * (note.chord ? 6 : 10)), at);
+    tone.frequency.setTargetAtTime(Math.min(9000, hertz * 2.5), at + strike, ring * 0.22);
+
     const gain = context.createGain();
-    osc.setPeriodicWave(note.chord ? chord : melody);
-    osc.frequency.value = frequency(note.pitch + this.transpose);
-    const peak = (note.chord ? 0.075 : 0.3) * (0.4 + 0.6 * note.velocity);
-    const attack = note.chord ? 0.02 : 0.012;
-    const release = note.chord ? 0.09 : 0.05;
-    const end = at + Math.max(length, attack + 0.01);
     gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(peak, at + attack);
-    // a chord fades like a plucked string; a melody note is held like a breath
-    gain.gain.setTargetAtTime(peak * (note.chord ? 0.35 : 0.8), at + attack, note.chord ? 0.5 : 0.12);
-    gain.gain.setTargetAtTime(0, end, release / 4);
-    osc.connect(gain).connect(this.bus!);
-    osc.start(at);
-    osc.stop(end + release);
-    osc.onended = () => gain.disconnect();
+    gain.gain.linearRampToValueAtTime(level, at + strike);
+    gain.gain.setTargetAtTime(0, at + strike, ring);
+    gain.gain.setTargetAtTime(0, end, damper);
+    tone.connect(gain).connect(this.bus!);
+
+    // two strings a hair apart, as on a piano: their slow beating is its shimmer
+    const wave = strings.find((s) => pitch < s.below)!.wave;
+    const stop = end + damper * 6;
+    for (const cents of [-2.5, 2.5]) {
+      const osc = context.createOscillator();
+      osc.setPeriodicWave(wave);
+      osc.frequency.value = hertz;
+      osc.detune.value = cents;
+      osc.connect(tone);
+      osc.start(at);
+      osc.stop(stop);
+      if (cents > 0) osc.onended = () => gain.disconnect();
+    }
   }
 }

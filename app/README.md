@@ -107,7 +107,7 @@ MusicXML ──▶ engine: import ──▶ base score (.mscx + style)      kept
   MusicXML (where every note sits in its measure). Together with where and when
   each measure starts, that gives the playhead a path that passes through every
   note at the moment it sounds. The notes are played by the browser's own
-  synthesiser, and the playhead reads the same audio clock, less the time the
+  synthesiser, shaped to sound like a piano, and the playhead reads the same audio clock, less the time the
   sound takes to leave the device.
 
 | file | job |
@@ -192,8 +192,8 @@ repository for free): build with `npm run build` and serve `dist/`.
   MusicXML and import it again.
 - Courtesy accidentals added by hand in the source are dropped; accidentals are
   worked out again for each part.
-- The sound is made by the browser, a plain tone for the melody and a softer one
-  for the chords, not a recording of an instrument. Dynamics, articulations and
+- The sound is made by the browser and shaped like a piano (struck, then dying
+  away, the chords softer than the melody). It is not a recording of one. Dynamics, articulations and
   a tempo that changes inside a measure are not followed.
 - Receiving a file through Android's share sheet is not implemented. Use the
   *Import MusicXML* button.
