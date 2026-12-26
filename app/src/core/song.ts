@@ -7,6 +7,7 @@ import { applyHouseStyle, DEFAULT_STAFF_SPACE } from './style';
 import {
   COLLECTIVE_COMPOSER, collectiveSubtitle, lyricistFor, parseKeyText, partFileName, titleCase,
 } from './texts';
+import type { Paint } from './paint';
 import { buildPart, readScore, type FrameTexts, type SectionMark } from './transform';
 
 export type PianoMode = 'c' | 'all' | 'none';
@@ -32,6 +33,8 @@ export interface Song {
   pianoMode: PianoMode;
   targets: Key[];
   marks: SectionMark[];
+  /** painted bar backgrounds; drawn over the pages, so changing them makes no part again */
+  paint?: Paint;
   /** staff space in inches; songs saved before this could be set have none */
   staffSpace?: number;
   /** opening key signature of the imported score, in fifths */
@@ -119,8 +122,12 @@ export function buildPartFile(song: Song, key: Key): Uint8Array {
   });
 }
 
+// Raised when parts made by an earlier version of the app have to be made
+// again: 2 came with the pin mark and with the staves being recorded.
+const PART_VERSION = 2;
+
 /** Changes whenever a part would come out different, so renders can be reused. */
 export function partFingerprint(song: Song, key: Key): string {
   const plan = planPart(song, key);
-  return JSON.stringify([plan.semitones, plan.piano, plan.texts, song.marks, song.base.mscx.length, INSTRUMENTS[key].label, staffSpaceOf(song)]);
+  return JSON.stringify([plan.semitones, plan.piano, plan.texts, song.marks, song.base.mscx.length, INSTRUMENTS[key].label, staffSpaceOf(song), PART_VERSION]);
 }

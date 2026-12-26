@@ -27,7 +27,7 @@ export const MARK_COLORS: Record<string, string> = {
   E: '#e07800', F: '#00a0aa', G: '#7a4a1e', H: '#6a3cc8',
 };
 export const MARK_LETTERS = Object.keys(MARK_COLORS);
-const MARK_FALLBACK = '#404040';
+export const MARK_FALLBACK = '#404040';
 
 export interface SectionMark {
   /** 1-based position of the measure in the score */
@@ -165,16 +165,25 @@ export function readScore(xml: string): ScoreFacts {
 
 // --- building a part -------------------------------------------------------
 
+// The pin, in staff spaces from the first note of the bar.  Its line is two
+// strokes, one over the other: the "|" of a font is as thick as it is tall, so
+// one stroke long enough to reach the disc would be too heavy.
+const PIN_LINE = { size: 23, x: -1.835, y: [0.65, 2.91] };
+const PIN_HEAD = { x: -2.31, y: -3 };
+
 function markElements(letter: string): string {
   const color = colorAttrs(MARK_COLORS[letter] ?? MARK_FALLBACK);
-  // The same two texts the hand-made scores carry: a tall bar at the start of
-  // the section and its letter in a ring on top of it.
+  // A pin: a line down through the staff where the section starts, and its
+  // letter in white on a filled disc on top of it.  They are texts, "|" and the
+  // letter, which is also how a mark is recognised when a part is read back.
+  const stroke = (y: number) =>
+    `<SystemText><minDistance>-999</minDistance><size>${PIN_LINE.size}</size><color ${color}/>` +
+    `<offset x="${PIN_LINE.x}" y="${y}"/><text><font size="${PIN_LINE.size}"/>|</text></SystemText>`;
   return (
-    `<SystemText><minDistance>-999</minDistance><size>34</size><bold>1</bold><color ${color}/>` +
-    `<offset x="-2.06" y="2.39"/><text><b><font size="34"/>|</b></text></SystemText>` +
-    `<SystemText><minDistance>-1.9</minDistance><size>8</size><bold>1</bold><color ${color}/>` +
-    `<offset x="-2.31" y="-3"/><frameType>1</frameType><framePadding>0.4</framePadding>` +
-    `<frameWidth>0.5</frameWidth><frameRound>80</frameRound><frameFgColor ${color}/>` +
+    PIN_LINE.y.map(stroke).join('') +
+    `<SystemText><minDistance>-999</minDistance><size>8</size><bold>1</bold><color r="255" g="255" b="255" a="255"/>` +
+    `<offset x="${PIN_HEAD.x}" y="${PIN_HEAD.y}"/><frameType>2</frameType><framePadding>0.3</framePadding>` +
+    `<frameWidth>0.1</frameWidth><frameFgColor ${color}/><frameBgColor ${color}/>` +
     `<text><b><font size="8"/>${escapeXml(letter)}</b></text></SystemText>`
   );
 }
@@ -292,4 +301,14 @@ export function buildPart(xml: string, options: PartOptions): string {
   });
   if (!framed) throw new Error('This file has no staff with music in it.');
   return out;
+}
+
+/** The name of each line of the score, top to bottom ("" where it has none). */
+export function staffNames(xml: string): string[] {
+  const names: string[] = [];
+  for (const part of xml.match(/<Part[ >][\s\S]*?<\/Part>/g) || []) {
+    const name = stripMarkup(/<longName>([^<]*)</.exec(part)?.[1] || /<trackName>([^<]*)</.exec(part)?.[1] || '');
+    for (const _staff of part.match(/<Staff id="\d+">/g) || []) names.push(name);
+  }
+  return names;
 }

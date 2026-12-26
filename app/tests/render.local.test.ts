@@ -1,6 +1,8 @@
 // End-to-end check with the real engine: MusicXML in, three finished parts out.
 // It reads scores from tests/local/ (not committed - they are someone's music)
 // and writes PDFs and page images to tests/local/out/.  Skipped when empty.
+// The C part is also written painted: by section, one bar by hand and, where
+// the score has several lines, the second of them highlighted.
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -9,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { inputFormat, unpackMscz } from '../src/core/mscz';
 import { KEYS } from '../src/core/music';
+import { DEFAULT_LANE_COLOR, PAINT_COLORS, findStaves, laneCount, paintRects, type Layout } from '../src/core/paint';
+import { paintPdf } from '../src/core/pdf';
 import { buildPartFile, newSong, planPart, withCollective } from '../src/core/song';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -43,10 +47,30 @@ describe.skipIf(inputs.length === 0)('renders local scores with the real engine'
         expect(pages).toBeGreaterThan(0);
         const stem = join(out, `${file.replace(/\.[^.]+$/, '')} ${key}`);
         writeFileSync(`${stem}.mscz`, buildPartFile(song, key));
-        writeFileSync(`${stem}.pdf`, await part.savePdf());
+        const pdf: Uint8Array = await part.savePdf();
+        writeFileSync(`${stem}.pdf`, pdf);
         writeFileSync(`${stem}.png`, await part.savePng(0, true, false));
         writeFileSync(`${stem}.svg`, await part.saveSvg(0, true));
-        if (key === 'C') writeFileSync(`${stem}.positions.json`, JSON.stringify(await part.measurePositions()).slice(0, 4000));
+        if (key === 'C') {
+          const positions = await part.measurePositions();
+          writeFileSync(`${stem}.positions.json`, JSON.stringify(positions).slice(0, 4000));
+          const drawings: string[] = [];
+          for (let page = 0; page < pages; page++) drawings.push(await part.saveSvg(page, true));
+          const layout: Layout = {
+            measures: positions.elements.map((e: { id: number; page: number; x: number; y: number; sx: number; sy: number }) => ({
+              measure: e.id + 1, page: e.page, x: e.x, y: e.y, width: e.sx, height: e.sy,
+            })),
+            staves: findStaves(drawings),
+          };
+          // every system has its staves found
+          expect(layout.staves.length % laneCount(layout)).toBe(0);
+          const lanes = laneCount(layout) > 1 ? { C: { staff: 1, color: DEFAULT_LANE_COLOR } } : {};
+          const rects = paintRects(layout, { sections: true, bars: { 3: PAINT_COLORS[7].hex }, lanes }, song.marks, 'C');
+          expect(rects.length).toBeGreaterThan(0);
+          const painted = await paintPdf(pdf, rects, 3060);
+          expect(new TextDecoder('latin1').decode(painted.slice(0, 5))).toBe('%PDF-');
+          writeFileSync(`${stem} painted.pdf`, painted);
+        }
         console.log(`  ${key}: ${plan.texts.title} | ${plan.tom} | ${pages} page(s) | ${plan.fileName}`);
       }
     }

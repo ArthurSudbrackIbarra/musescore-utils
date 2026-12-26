@@ -23,12 +23,22 @@ installation. Scores never leave it.
    with the tabs.
 4. **Tap a measure** to start a section there, and pick its letter. Marks are
    kept once and drawn in all three parts.
-5. **Staff space** (the button under the score) makes everything on the page
+5. **Paint** puts a pale colour behind bars, to find your place at a glance:
+   - *a bar*: tap it and pick a colour instead of a letter;
+   - *each section in its colour*: one switch, under the **Paint** button;
+   - *one line*, when the score has several (three solo lines, say): pick the
+     line and its colour under **Paint**. This one is chosen per part, so the
+     flute part can highlight a different line from the sax parts.
+
+   A bar painted by hand wins over its section, and the highlighted line keeps
+   its own colour. Paint shows in the app and in the PDFs. A MuseScore file
+   cannot carry it: MuseScore has no bar background.
+6. **Staff space** (the button under the score) makes everything on the page
    bigger or smaller, the same setting as *Format → Page settings → Staff space*
    in MuseScore. A smaller one fits more measures on a line and can bring a
    score back to one page. The parts are made again as you change it, and the
    bar says how many pages the one on screen takes. It starts at 0.067 in.
-6. **Export**: share or download one PDF or all three, save a part as a MuseScore file to
+7. **Export**: share or download one PDF or all three, save a part as a MuseScore file to
    fix something on the desktop, or save everything as one zip with a folder per
    key (`Dó`, `Si Bemol`, `Mi Bemol`).
 
@@ -44,7 +54,7 @@ The same things the desktop tool produced:
 | spelling | one per pitch, sharps only. Piano mode writes `Eb` and `Bb` instead of `D#` and `A#`, by default in the C part only. |
 | title | `<song> (C - Flauta)`, `(Bb - Sax Tenor)`, `(Eb - Sax Alto)` |
 | key line | `Tom: <key>`, the key *that part* is written in, under any lines kept above it |
-| section marks | a ringed letter on a tall bar: A red, B blue, C green, D magenta, then E orange, F teal, G brown, H violet |
+| section marks | a pin: the letter in white on a filled disc, on a line through the staff. A red, B blue, C green, D magenta, then E orange, F teal, G brown, H violet |
 | file name | `(Bb) (Composição Coletiva) Deu Samba.pdf` |
 
 ## How it works
@@ -74,6 +84,8 @@ MusicXML ──▶ engine: import ──▶ base score (.mscx + style)      kept
 | `src/core/texts.ts` | the key line, the collective subtitle, file names |
 | `src/core/transform.ts` | everything done to the score's XML |
 | `src/core/style.ts` | the house style (page, spacing, the big noteheads) and the staff space |
+| `src/core/paint.ts` | where the painted bars go, worked out from where the engine put the bars and staves |
+| `src/core/pdf.ts` | drawing the paint into an exported PDF (with pdf-lib, loaded only then) |
 | `src/core/song.ts` | a song and the plan for each of its parts |
 | `src/engine/engine.ts` | talking to the engine |
 | `src/store/db.ts` | songs and renderings on the device (IndexedDB) |

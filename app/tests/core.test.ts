@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { fifthsDelta, keyName, semitonesBetween, stripTitleSuffix } from '../src/core/music';
+import { findStaves, laneCount, paintRects, sectionColors, type Layout } from '../src/core/paint';
+import { roundedPath } from '../src/core/pdf';
 import { buildPartFile, newSong, partFingerprint, planPart, withCollective } from '../src/core/song';
 import { unpackMscz } from '../src/core/mscz';
 import { applyHouseStyle } from '../src/core/style';
 import { collectiveSubtitle, lyricistFor, parseKeyText, partFileName, titleCase } from '../src/core/texts';
-import { buildPart, readScore, tidyChordName } from '../src/core/transform';
+import { buildPart, readScore, staffNames, tidyChordName } from '../src/core/transform';
 
 // A two-measure score in the shape the engine writes after a MusicXML import:
 // C major (so no key signature), a G chord symbol, G then D# tied over the bar.
@@ -133,8 +135,10 @@ describe('building a part', () => {
   it('rewrites the frame texts and replaces old section marks with the wanted ones', () => {
     expect(bb).toContain('<VBox><height>10</height><Text><style>title</style><text>T</text></Text><Text><style>poet</style><text>Tom: C</text></Text></VBox>');
     expect(bb).not.toContain('StaffText');
-    expect(bb.match(/<SystemText>/g)).toHaveLength(2);
+    // the pin: two strokes of its line and the letter
+    expect(bb.match(/<SystemText>/g)).toHaveLength(3);
     expect(bb).toContain('<color r="176" g="0" b="0" a="255"/>');
+    expect(bb).toContain('<frameBgColor r="176" g="0" b="0" a="255"/>');
     expect(bb.indexOf('<SystemText>')).toBeLessThan(bb.indexOf('<Chord>'));
   });
   it('spells Eb and Bb in piano mode but keeps the D# colour', () => {
@@ -175,6 +179,77 @@ describe('a song', () => {
     expect(eb.piano).toBe(false);
     expect(eb.fileName).toBe('(Eb) (Composição Coletiva) Deu Samba');
     expect(planPart(song, 'C').piano).toBe(true);
+  });
+});
+
+describe('a section mark', () => {
+  it('is read back from a part that carries the pin', () => {
+    const made = buildPart(SCORE, { semitones: 0, piano: false, texts, marks: [{ measure: 1, letter: 'C' }] });
+    expect(readScore(made).marks).toEqual([{ measure: 1, letter: 'C' }]);
+  });
+});
+
+describe('paint', () => {
+  // Two systems of a score with two lines: bars 1 to 3, then bars 4 and 5.
+  const line = (y: number) => `<polyline class="StaffLines" fill="none" points="100,${y} 700,${y}"/>`;
+  const staff = (top: number) => [0, 10, 20, 30, 40].map((d) => line(top + d)).join('');
+  const page = `<svg>${staff(100)}${staff(200)}${staff(400)}${staff(500)}</svg>`;
+  const bar = (measure: number, x: number, y: number) => ({ measure, page: 0, x, y, width: 200, height: 140 });
+  const layout: Layout = {
+    measures: [bar(1, 100, 100), bar(2, 300, 100), bar(3, 500, 100), bar(4, 100, 400), bar(5, 300, 400)],
+    staves: findStaves([page]),
+  };
+  const marks = [{ measure: 1, letter: 'A' }, { measure: 3, letter: 'B' }];
+
+  it('finds the staves in a page drawing', () => {
+    expect(layout.staves).toEqual([
+      { page: 0, x: 100, y: 100, width: 600, height: 40 }, { page: 0, x: 100, y: 200, width: 600, height: 40 },
+      { page: 0, x: 100, y: 400, width: 600, height: 40 }, { page: 0, x: 100, y: 500, width: 600, height: 40 },
+    ]);
+    expect(laneCount(layout)).toBe(2);
+    expect(laneCount({ measures: layout.measures, staves: [] })).toBe(1);
+  });
+  it('gives every measure the colour of its section', () => {
+    const colors = sectionColors([{ measure: 2, letter: 'A' }, { measure: 4, letter: 'B' }], 5);
+    expect([1, 2, 3, 4, 5].map((m) => colors.get(m))).toEqual([undefined, '#b00000', '#b00000', '#0055ff', '#0055ff']);
+  });
+  it('paints nothing unless asked', () => {
+    expect(paintRects(layout, undefined, marks, 'C')).toEqual([]);
+    expect(paintRects(layout, { sections: false, bars: {} }, marks, 'C')).toEqual([]);
+  });
+  it('paints a section as one stretch per system, over all its lines', () => {
+    const rects = paintRects(layout, { sections: true }, marks, 'C');
+    expect(rects.map((r) => [r.x, r.width, r.color])).toEqual([[100, 400, '#b00000'], [500, 200, '#0055ff'], [100, 400, '#0055ff']]);
+    // 1.15 staff heights above, 0.55 of one below, the first system being free on top
+    expect(rects[0].y).toBeCloseTo(54);
+    expect(rects[0].y + rects[0].height).toBeCloseTo(262);
+  });
+  it('lets a bar painted by hand win over its section', () => {
+    const rects = paintRects(layout, { sections: true, bars: { 2: '#00963c' } }, marks, 'C');
+    expect(rects.slice(0, 3).map((r) => [r.x, r.width, r.color])).toEqual([[100, 200, '#b00000'], [300, 200, '#00963c'], [500, 200, '#0055ff']]);
+    expect(paintRects(layout, { bars: { 5: '#00963c' } }, [], 'C').map((r) => [r.x, r.y, r.color])).toEqual([[300, 354, '#00963c']]);
+  });
+  it('highlights a line in the part it was chosen for, and stops the bar tints there', () => {
+    const paint = { sections: true, lanes: { Bb: { staff: 1, color: '#e6b400' } } };
+    expect(paintRects(layout, paint, marks, 'C').some((r) => r.color === '#e6b400')).toBe(false);
+    const rects = paintRects(layout, paint, marks, 'Bb');
+    const lanes = rects.filter((r) => r.color === '#e6b400');
+    expect(lanes.map((r) => [r.x, r.y, r.width, r.height].map(Math.round))).toEqual([[100, 182, 600, 76], [100, 482, 400, 76]]);
+    const others = rects.filter((r) => r.color !== '#e6b400' && r.y < 300);
+    for (const r of others) expect(r.y + r.height <= 182.01 || r.y >= 257.99).toBe(true);
+    expect(paintRects(layout, { lanes: { Bb: { staff: 5, color: '#e6b400' } } }, marks, 'Bb')).toEqual([]);
+  });
+  it('draws a rounded rectangle no rounder than it is wide', () => {
+    expect(roundedPath(100, 40, 10)).toBe('M 10 0 H 90 A 10 10 0 0 1 100 10 V 30 A 10 10 0 0 1 90 40 H 10 A 10 10 0 0 1 0 30 V 10 A 10 10 0 0 1 10 0 Z');
+    expect(roundedPath(10, 40, 10)).toContain('A 5 5 ');
+  });
+  it('does not make the parts be rendered again', () => {
+    const song = newSong({ mscx: SCORE, mss: '' }, 'x.mxl', 'id', 0);
+    expect(partFingerprint({ ...song, paint: { sections: true } }, 'C')).toBe(partFingerprint(song, 'C'));
+  });
+  it('names the lines of a score', () => {
+    expect(staffNames('<Part id="1"><Staff id="1"></Staff><trackName>Solo 1</trackName><Instrument><longName>Flauta</longName></Instrument></Part><Part id="2"><Staff id="2"></Staff><Staff id="3"></Staff><trackName>Piano</trackName></Part>'))
+      .toEqual(['Flauta', 'Piano', 'Piano']);
   });
 });
 
