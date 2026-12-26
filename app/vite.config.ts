@@ -11,8 +11,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
       workbox: {
-        // The engine is ~17 MB of WebAssembly; cache it so the app works offline.
-        globPatterns: ['**/*.{js,css,html,svg,wasm,data}'],
+        // The engine is ~17 MB of WebAssembly, the piano 1.5 MB of recordings;
+        // cache them so the app works, and sounds, offline.
+        globPatterns: ['**/*.{js,css,html,svg,wasm,data,mp3}'],
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
       },
       manifest: {

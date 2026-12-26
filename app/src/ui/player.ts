@@ -1,11 +1,12 @@
-// Plays a part with the browser's own synthesiser (Web Audio), shaped to sound
-// like a piano: no sound files to download, and one clock for the sound and
-// the playhead.
+// Plays a part with Web Audio: recordings of a piano, or, until those are
+// loaded and whenever they cannot be, the browser's own synthesiser shaped to
+// sound like one.  Either way there is one clock for the sound and the playhead.
 //
 // Notes are handed to the audio clock a little ahead of time, each to start at
 // an exact moment on it.  The playhead reads the same clock, less the time the
 // sound takes to leave the device, so what is seen is what is being heard.
 
+import { PIANO_SAMPLES, sampleFor } from '../core/piano';
 import type { PlayNote, Playback } from '../core/playback';
 
 /** How far ahead notes are handed over, in seconds: more when timers are slowed down. */
@@ -49,6 +50,71 @@ function audio(): Shared {
   return shared;
 }
 
+interface Recording {
+  /** the first seconds of the note, from just before the hammer lands */
+  buffer: AudioBuffer;
+  /** what brings its loudest moment to full scale */
+  gain: number;
+}
+let piano: Map<number, Recording> | null = null;
+let loading: Promise<boolean> | null = null;
+
+/** How much of a recording is kept, in seconds: they run to 20, a note never does. */
+const KEEP = 5;
+const FADE = 0.5;
+/** What is kept before the hammer lands, so the note does not start with a click. */
+const LEAD = 0.002;
+
+async function record(name: string, context: AudioContext): Promise<Recording> {
+  const response = await fetch(new URL(`piano/${name}.mp3`, document.baseURI));
+  if (!response.ok) throw new Error(`${name}: ${response.status}`);
+  const decoded = await context.decodeAudioData(await response.arrayBuffer());
+  const rate = decoded.sampleRate;
+  // one channel is plenty for a phone, and half the memory
+  const whole = new Float32Array(decoded.length);
+  for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+    const data = decoded.getChannelData(channel);
+    for (let i = 0; i < data.length; i++) whole[i] += data[i] / decoded.numberOfChannels;
+  }
+  let peak = 0;
+  for (let i = 0; i < whole.length; i++) peak = Math.max(peak, Math.abs(whole[i]));
+  if (!(peak > 0)) throw new Error(`${name}: silent`);
+  // An mp3 starts with a little silence.  The note has to start with the hammer.
+  let first = 0;
+  while (Math.abs(whole[first]) < peak * 0.05) first++;
+  const from = Math.max(0, first - Math.round(LEAD * rate));
+  const length = Math.min(whole.length - from, Math.round(KEEP * rate));
+  const buffer = context.createBuffer(1, length, rate);
+  const kept = buffer.getChannelData(0);
+  kept.set(whole.subarray(from, from + length));
+  const fade = Math.min(length, Math.round(FADE * rate));
+  for (let i = 0; i < fade; i++) kept[length - 1 - i] *= i / fade;
+  return { buffer, gain: 1 / peak };
+}
+
+/**
+ * Fetch the piano recordings, once.  Resolves to whether there is a piano: all
+ * of them or none, so a tune never mixes the two sounds.  If they could not be
+ * had, the next call tries again.
+ */
+export function preparePiano(): Promise<boolean> {
+  loading ??= (async () => {
+    try {
+      const { context } = audio();
+      const all = await Promise.all(PIANO_SAMPLES.map((sample) => record(sample.name, context)));
+      piano = new Map(PIANO_SAMPLES.map((sample, i) => [sample.pitch, all[i]]));
+      return true;
+    } catch (cause) {
+      console.warn('No piano recordings, the built-in sound is used instead:', cause);
+      return false;
+    }
+  })().then((there) => {
+    if (!there) loading = null;
+    return there;
+  });
+  return loading;
+}
+
 const frequency = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12);
 
 export class Player {
@@ -63,7 +129,11 @@ export class Player {
   private bus: GainNode | null = null;
   private next = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** the recordings, for the stretch of music being handed over; null for the built-in sound */
+  private recorded: Map<number, Recording> | null = null;
   private readonly onEnd: () => void;
+  /** Play was pressed and nothing has taken it back since: it may still be waiting for the sound */
+  private wanted = false;
   playing = false;
 
   constructor(playback: Playback, transpose: number, onEnd: () => void) {
@@ -92,15 +162,22 @@ export class Player {
   get chords(): boolean { return this.chordsOn; }
 
   async play(): Promise<void> {
-    if (this.playing) return;
+    if (this.playing || this.wanted) return;
+    this.wanted = true;
     const { context } = audio();
     if (context.state !== 'running') await context.resume();
+    // Wait a moment for the piano if it is still on its way; not for long.
+    await Promise.race([preparePiano(), new Promise((resolve) => setTimeout(resolve, 2000))]);
+    // Pause or Done may have been pressed while it waited.
+    if (!this.wanted) return;
+    this.wanted = false;
     if (this.offset >= this.duration) this.offset = 0;
     this.playing = true;
     this.begin();
   }
 
   pause(): void {
+    this.wanted = false;
     if (!this.playing) return;
     this.offset = this.time;
     this.playing = false;
@@ -126,6 +203,7 @@ export class Player {
   }
 
   close(): void {
+    this.wanted = false;
     this.playing = false;
     this.hush();
   }
@@ -136,6 +214,7 @@ export class Player {
     const { context, out } = audio();
     this.bus = context.createGain();
     this.bus.connect(out);
+    this.recorded = piano;
     this.anchor = context.currentTime + 0.06;
     this.next = this.notes.findIndex((n) => n.time >= this.offset - 1e-6);
     if (this.next < 0) this.next = this.notes.length;
@@ -169,7 +248,9 @@ export class Player {
       // A timer that was held up can deliver a note late; a note is never
       // played off its beat, so a late one is left out.
       if (at < context.currentTime - 0.005) continue;
-      this.sound(note, Math.max(at, context.currentTime), note.duration / this.rate);
+      const start = Math.max(at, context.currentTime);
+      if (this.recorded) this.strike(this.recorded, note, start, note.duration / this.rate);
+      else this.sound(note, start, note.duration / this.rate);
     }
     if (this.time >= this.duration) {
       this.playing = false;
@@ -179,8 +260,27 @@ export class Player {
     }
   };
 
+  /** One note from the recordings: the nearest one, retuned, and damped when the note ends. */
+  private strike(recorded: Map<number, Recording>, note: PlayNote, at: number, length: number): void {
+    const { context } = shared!;
+    const sample = sampleFor(note.pitch + this.transpose);
+    const recording = recorded.get(sample.pitch)!;
+    const damper = 0.06;
+    const end = at + Math.max(length, 0.05);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(recording.gain * (note.chord ? 0.16 : 0.6) * (0.35 + 0.65 * note.velocity), at);
+    gain.gain.setTargetAtTime(0, end, damper);
+    const source = context.createBufferSource();
+    source.buffer = recording.buffer;
+    source.playbackRate.value = sample.rate;
+    source.connect(gain).connect(this.bus!);
+    source.start(at);
+    source.stop(end + damper * 6);
+    source.onended = () => gain.disconnect();
+  }
+
   /**
-   * One note, as a piano gives it: struck at once and bright, then dying away
+   * One note from the built-in sound, as a piano gives it: struck at once and bright, then dying away
    * and mellowing on its own, the lower the longer, and damped when it ends.
    */
   private sound(note: PlayNote, at: number, length: number): void {

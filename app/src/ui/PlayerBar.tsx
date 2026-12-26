@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { spotAt, timeOfMeasure, type Playback } from '../core/playback';
-import { Player } from './player';
+import { Player, preparePiano } from './player';
 
 const MIN_SPEED = 0.4;
 const MAX_SPEED = 1.5;
@@ -37,6 +37,9 @@ export function PlayerBar({ playback, transpose, note, pageWidth, pageHeight, st
   const hasChords = useMemo(() => playback.notes.some((n) => n.chord), [playback]);
   const following = useRef(playing);
   following.current = playing;
+
+  // The piano is fetched as the player opens, to be there by the time Play is pressed.
+  useEffect(() => { preparePiano(); }, []);
 
   useEffect(() => {
     player.setSpeed(speed);

@@ -26,9 +26,9 @@ server and no account, and a score never leaves the phone.
   the bar in every part.
 - **Paint.** A pale colour behind the bars, to find your place at a glance: a
   whole section, a single bar, or a whole line when the score has several.
-- **Listen.** The app plays the part, chords included, while a playhead moves
-  over the score in time with the music. Tap a bar to play from there, and slow
-  it down to learn a passage.
+- **Listen.** The app plays the part on a piano, chords included, while a
+  playhead moves over the score in time with the music. Tap a bar to play from
+  there, and slow it down to learn a passage.
 - **Page size.** One slider makes everything bigger or smaller, so a tune can be
   brought back to one page.
 - **Export.** Share or download the PDFs, one or all four, or save the parts as
@@ -84,3 +84,9 @@ a program is allowed to use:
 The app is the way forward. The desktop tool is kept as it was; see
 [`desktop/README.md`](desktop/README.md) for how to run it (from inside
 `desktop/`, as `uv run musescore-tui`).
+
+## Credits
+
+The piano heard in the app is the Salamander Grand Piano, recorded by Alexander
+Holm and used under [CC BY 3.0](http://creativecommons.org/licenses/by/3.0/);
+see [`app/public/piano`](app/public/piano/README.md).

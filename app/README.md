@@ -102,13 +102,16 @@ MusicXML ──▶ engine: import ──▶ base score (.mscx + style)      kept
 - Transposition is done here, not by the engine: every note moves by the same
   number of semitones and takes the one spelling its pitch has, key signatures
   and chord symbols move by the matching number of fifths.
-- **Playback** needs no sound files. When a part is laid out the engine also
-  exports it as MIDI (when every note sounds, repeats played out) and as
-  MusicXML (where every note sits in its measure). Together with where and when
-  each measure starts, that gives the playhead a path that passes through every
-  note at the moment it sounds. The notes are played by the browser's own
-  synthesiser, shaped to sound like a piano, and the playhead reads the same audio clock, less the time the
-  sound takes to leave the device.
+- **Playback.** When a part is laid out the engine also exports it as MIDI
+  (when every note sounds, repeats played out) and as MusicXML (where every
+  note sits in its measure). Together with where and when each measure starts,
+  that gives the playhead a path that passes through every note at the moment
+  it sounds. The notes are played with recordings of a piano
+  ([`public/piano`](public/piano/README.md), 1.5 MB, kept for offline use like
+  the rest of the app), and the playhead reads the same audio clock, less the
+  time the sound takes to leave the device. Until the recordings are loaded,
+  or if they cannot be, the browser's own synthesiser plays instead, shaped to
+  sound like a piano.
 
 | file | job |
 | --- | --- |
@@ -123,6 +126,7 @@ MusicXML ──▶ engine: import ──▶ base score (.mscx + style)      kept
 | `src/core/song.ts` | a song and the plan for each of its parts |
 | `src/engine/engine.ts` | talking to the engine |
 | `src/store/db.ts` | songs and renderings on the device (IndexedDB) |
+| `src/core/piano.ts` | which piano recording plays which note |
 | `src/ui/player.ts` | playing the notes on the audio clock (Web Audio) |
 | `src/ui/` | the screens |
 
@@ -192,12 +196,16 @@ repository for free): build with `npm run build` and serve `dist/`.
   MusicXML and import it again.
 - Courtesy accidentals added by hand in the source are dropped; accidentals are
   worked out again for each part.
-- The sound is made by the browser and shaped like a piano (struck, then dying
-  away, the chords softer than the melody). It is not a recording of one. Dynamics, articulations and
-  a tempo that changes inside a measure are not followed.
+- Every line is played on the piano, whatever instrument it is written for.
+  Dynamics, articulations and a tempo that changes inside a measure are not
+  followed, and a note held longer than five seconds dies away.
 - Receiving a file through Android's share sheet is not implemented. Use the
   *Import MusicXML* button.
 
 ## Licence
 
 The engine is GPL, so the app that ships it is GPL too (`GPL-3.0-or-later`).
+
+The piano recordings are from the Salamander Grand Piano by Alexander Holm,
+under [CC BY 3.0](http://creativecommons.org/licenses/by/3.0/); see
+[`public/piano`](public/piano/README.md).

@@ -106,3 +106,22 @@ describe('the path of the playhead', () => {
     expect(made.duration).toBe(4);
   });
 });
+
+describe('the recorded piano', () => {
+  it('has a recording every three semitones, named as the files are', async () => {
+    const { PIANO_SAMPLES } = await import('../src/core/piano');
+    expect(PIANO_SAMPLES.map((s) => s.name).join(' ')).toBe('A1 C2 Ds2 Fs2 A2 C3 Ds3 Fs3 A3 C4 Ds4 Fs4 A4 C5 Ds5 Fs5 A5 C6 Ds6 Fs6 A6 C7');
+    expect(PIANO_SAMPLES.find((s) => s.name === 'A4')!.pitch).toBe(69);
+    expect(PIANO_SAMPLES.find((s) => s.name === 'C4')!.pitch).toBe(60);
+  });
+  it('plays a note from the nearest recording, at most a semitone away', async () => {
+    const { sampleFor } = await import('../src/core/piano');
+    expect(sampleFor(69)).toEqual({ name: 'A4', pitch: 69, rate: 1 });
+    expect(sampleFor(70)).toMatchObject({ name: 'A4', rate: 2 ** (1 / 12) });
+    expect(sampleFor(71)).toMatchObject({ name: 'C5', rate: 2 ** (-1 / 12) });
+    for (let pitch = 33; pitch <= 96; pitch++) expect(Math.abs(12 * Math.log2(sampleFor(pitch).rate))).toBeLessThan(1.001);
+    // beyond the ends, the last recording is stretched
+    expect(sampleFor(21).name).toBe('A1');
+    expect(sampleFor(108).name).toBe('C7');
+  });
+});
