@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fifthsDelta, foldFifths, keyName, semitonesBetween, semitonesToC, stripTitleSuffix } from '../src/core/music';
-import { findStaves, laneCount, paintRects, sectionColors, type Layout } from '../src/core/paint';
+import { findStaves, laneCount, paintRects, paintStrength, sectionColors, type Layout } from '../src/core/paint';
+import { paintPdf } from '../src/core/pdf';
 import { roundedPath } from '../src/core/pdf';
 import { buildPartFile, newSong, partFingerprint, planPart, upgradeSong, withCollective } from '../src/core/song';
 import { unpackMscz } from '../src/core/mscz';
@@ -293,6 +294,29 @@ describe('paint', () => {
   it('gives every measure the colour of its section', () => {
     const colors = sectionColors([{ measure: 2, letter: 'A' }, { measure: 4, letter: 'B' }], 5);
     expect([1, 2, 3, 4, 5].map((m) => colors.get(m))).toEqual([undefined, '#b00000', '#b00000', '#0055ff', '#0055ff']);
+  });
+  it('shows as much colour as the song says, else as chosen last, else 7 %, within limits', () => {
+    expect(paintStrength(undefined)).toBe(0.07);
+    expect(paintStrength({})).toBe(0.07);
+    expect(paintStrength({}, 0.2)).toBe(0.2);
+    expect(paintStrength({ strength: 0.31 }, 0.2)).toBe(0.31);
+    expect(paintStrength({ strength: 0.123 })).toBe(0.12);
+    expect(paintStrength({ strength: 0 })).toBe(0.02);
+    expect(paintStrength({ strength: 3 })).toBe(0.5);
+    expect(paintStrength({ strength: NaN })).toBe(0.07);
+  });
+  it('draws the paint into a PDF at the strength asked for', async () => {
+    const { PDFDocument, PDFName, PDFDict, PDFNumber } = await import('pdf-lib');
+    const blank = await PDFDocument.create();
+    blank.addPage([612, 792]);
+    const rect = { page: 0, x: 100, y: 100, width: 400, height: 200, radius: 10, color: '#00963c' };
+    const opacities = async (strength: number) => {
+      const painted = await PDFDocument.load(await paintPdf(await blank.save(), [rect], 3060, strength));
+      const states = painted.getPage(0).node.Resources()!.lookup(PDFName.of('ExtGState'), PDFDict);
+      return states.entries().map(([, ref]) => (painted.context.lookup(ref, PDFDict).lookup(PDFName.of('ca'), PDFNumber)).asNumber());
+    };
+    expect(await opacities(0.07)).toEqual([0.07]);
+    expect(await opacities(0.35)).toEqual([0.35]);
   });
   it('paints nothing unless asked', () => {
     expect(paintRects(layout, undefined, marks, 'C')).toEqual([]);

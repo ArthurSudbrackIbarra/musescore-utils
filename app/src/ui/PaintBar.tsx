@@ -1,5 +1,9 @@
+import { useEffect, useState } from 'preact/hooks';
 import { PARTS, type PartId } from '../core/music';
-import { PAINT_COLORS, type Paint } from '../core/paint';
+import { MAX_PAINT_STRENGTH, MIN_PAINT_STRENGTH, PAINT_COLORS, PAINT_STRENGTH, paintStrength, type Paint } from '../core/paint';
+import { rememberPaintStrength } from './prefs';
+
+const percent = (strength: number) => Math.round(strength * 100);
 
 /** One round swatch per paint colour. */
 export function Swatches({ label, chosen, onPick }: {
@@ -25,7 +29,7 @@ export function Swatches({ label, chosen, onPick }: {
  * What is painted behind the bars, changed with the score still in view.
  * Single bars are painted by tapping them, not here.
  */
-export function PaintBar({ paint, part, lanes, sections, onChange, onClose }: {
+export function PaintBar({ paint, part, lanes, sections, strength, onPreview, onChange, onClose }: {
   paint: Paint;
   /** the part on screen: painted lines belong to one part */
   part: PartId;
@@ -33,9 +37,29 @@ export function PaintBar({ paint, part, lanes, sections, onChange, onClose }: {
   lanes: string[];
   /** whether any section mark is set */
   sections: boolean;
+  /** how much of the colour shows now, 0 to 1 */
+  strength: number;
+  /** the strength under the finger while the slider moves, to show on the score; null when it is let go */
+  onPreview: (strength: number | null) => void;
   onChange: (paint: Paint) => void;
   onClose: () => void;
 }) {
+  // The slider shows on the score as it moves and is kept when it is let go.
+  const [draft, setDraft] = useState(strength);
+  useEffect(() => setDraft(strength), [strength]);
+  const slide = (value: number) => {
+    const next = paintStrength({ strength: value });
+    setDraft(next);
+    onPreview(next);
+  };
+  const keep = (value: number) => {
+    const next = paintStrength({ strength: value });
+    setDraft(next);
+    onPreview(null);
+    rememberPaintStrength(next);
+    if (next !== paint.strength) onChange({ ...paint, strength: next });
+  };
+
   const here = paint.lanes?.[part] ?? {};
   const painted = Object.keys(paint.bars ?? {}).length;
   const setLane = (staff: number, color: string | null) => {
@@ -81,6 +105,29 @@ export function PaintBar({ paint, part, lanes, sections, onChange, onClose }: {
           </div>
         </fieldset>
       )}
+
+      <div class="strength">
+        <div class="spread">
+          <p>
+            Colour strength <span class="size-value">{percent(draft)}%</span>
+          </p>
+          {draft !== PAINT_STRENGTH && <button class="quiet" onClick={() => keep(PAINT_STRENGTH)}>Reset to {percent(PAINT_STRENGTH)}%</button>}
+        </div>
+        <div class="size-row">
+          <button aria-label="Paler" disabled={draft <= MIN_PAINT_STRENGTH} onClick={() => keep(draft - 0.01)}>−</button>
+          <input
+            type="range"
+            aria-label="Colour strength, in percent"
+            min={percent(MIN_PAINT_STRENGTH)}
+            max={percent(MAX_PAINT_STRENGTH)}
+            step={1}
+            value={percent(draft)}
+            onInput={(e) => slide(Number(e.currentTarget.value) / 100)}
+            onChange={(e) => keep(Number(e.currentTarget.value) / 100)}
+          />
+          <button aria-label="Stronger" disabled={draft >= MAX_PAINT_STRENGTH} onClick={() => keep(draft + 0.01)}>+</button>
+        </div>
+      </div>
 
       <p class="hint">
         To paint one bar, tap it. Paint shows here and in the PDFs; a MuseScore file cannot carry it.
